@@ -103,19 +103,23 @@ export interface ICompetition extends Document {
   // Status & Approval Hierarchy
   proposalId?: mongoose.Types.ObjectId;
   proposalCode?: string;
-  creatorRoleAtSubmission?: 'FACULTY' | 'HOD' | 'HOS' | 'DSW';
+  creatorRoleAtSubmission?: 'FACULTY' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
   currentApprovalLevel: ApprovalLevel;
   returnedFromLevel?: ApprovalLevel | null;
   hodApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
+  adminOfficeApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
   hosApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
   dswApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
+  vcApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
   status: CompetitionStatus;
   isPublished: boolean;
   publishedAt?: Date;
   submissionRemarks?: string;
   hodRemarks?: string;
+  adminOfficeRemarks?: string;
   hosRemarks?: string;
   dswRemarks?: string;
+  vcRemarks?: string;
   rejectionReason?: string;
   revisionNotes?: string;
   approvalAuditTrail: IApprovalAuditRecord[];
@@ -224,7 +228,7 @@ const CompetitionSchema = new Schema<ICompetition>(
     proposalCode: { type: String, trim: true },
     creatorRoleAtSubmission: {
       type: String,
-      enum: ['FACULTY', 'HOD', 'HOS', 'DSW'],
+      enum: ['FACULTY', 'HOD', 'HOS', 'ADMIN_OFFICE', 'DSW', 'VC'],
     },
     currentApprovalLevel: {
       type: String,
@@ -242,12 +246,22 @@ const CompetitionSchema = new Schema<ICompetition>(
       approvedAt: { type: Date },
       remarks: { type: String, trim: true },
     },
+    adminOfficeApproval: {
+      approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      approvedAt: { type: Date },
+      remarks: { type: String, trim: true },
+    },
     hosApproval: {
       approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       approvedAt: { type: Date },
       remarks: { type: String, trim: true },
     },
     dswApproval: {
+      approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      approvedAt: { type: Date },
+      remarks: { type: String, trim: true },
+    },
+    vcApproval: {
       approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       approvedAt: { type: Date },
       remarks: { type: String, trim: true },
@@ -262,8 +276,10 @@ const CompetitionSchema = new Schema<ICompetition>(
     publishedAt: { type: Date },
     submissionRemarks: { type: String, trim: true },
     hodRemarks: { type: String, trim: true },
+    adminOfficeRemarks: { type: String, trim: true },
     hosRemarks: { type: String, trim: true },
     dswRemarks: { type: String, trim: true },
+    vcRemarks: { type: String, trim: true },
     rejectionReason: { type: String, trim: true },
     revisionNotes: { type: String, trim: true },
     approvalAuditTrail: [

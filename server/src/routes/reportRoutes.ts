@@ -15,7 +15,7 @@ const router = Router();
 router.get(
   '/dsw-overview',
   authenticate,
-  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN),
+  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN, UserRole.VICE_CHANCELLOR),
   async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const [
@@ -115,7 +115,7 @@ router.get(
 router.get(
   '/export/:reportType',
   authenticate,
-  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN),
+  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN, UserRole.VICE_CHANCELLOR),
   async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const { reportType } = req.params;

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 
 interface LevelApprovalDashboardProps {
-  level: 'HOD' | 'HOS';
+  level: 'HOD' | 'ADMIN_OFFICE' | 'HOS' | 'VC';
 }
 
 export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ level }) => {
@@ -39,9 +39,15 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
   const [submitting, setSubmitting] = useState(false);
 
   const isHod = level === 'HOD';
-  const nextLevel = isHod ? 'HOS' : 'DSW';
+  const isAdminOffice = level === 'ADMIN_OFFICE';
+  const isVc = level === 'VC';
+  const nextLevel = isHod ? 'Administrative Office' : isAdminOffice ? 'DSW' : isVc ? 'Final Approved' : 'DSW';
   const scopeTitle = isHod
     ? `HOD Dashboard — ${user?.department || 'Department'}`
+    : isAdminOffice
+    ? 'Administrative Office Dashboard'
+    : isVc
+    ? 'Vice Chancellor Dashboard (Super Admin)'
     : `HOS Dashboard — ${user?.school?.name || 'School'}`;
 
   useEffect(() => {
@@ -64,35 +70,64 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
 
   const pendingQueue = competitions.filter((c) => {
     const isCreator = c.organizer?._id === user?._id || c.organizer === user?._id;
-    if (isCreator) return false; // Never show own proposal in pending approval queue
-    return isHod
-      ? c.currentApprovalLevel === ApprovalLevel.HOD ||
-          c.status === CompetitionStatus.PENDING_HOD_APPROVAL ||
-          c.status === CompetitionStatus.SUBMITTED_TO_HOD
-      : c.currentApprovalLevel === ApprovalLevel.HOS ||
-          c.status === CompetitionStatus.PENDING_HOS_APPROVAL;
+    if (!isVc && isCreator) return false;
+    if (isHod) {
+      return (
+        c.currentApprovalLevel === ApprovalLevel.HOD ||
+        c.status === CompetitionStatus.PENDING_HOD_APPROVAL ||
+        c.status === CompetitionStatus.SUBMITTED_TO_HOD
+      );
+    }
+    if (isAdminOffice) {
+      return (
+        c.currentApprovalLevel === ApprovalLevel.ADMIN_OFFICE ||
+        c.status === CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL
+      );
+    }
+    if (isVc) {
+      return (
+        c.currentApprovalLevel === ApprovalLevel.VC ||
+        c.status === CompetitionStatus.PENDING_VC_APPROVAL
+      );
+    }
+    return (
+      c.currentApprovalLevel === ApprovalLevel.HOS ||
+      c.status === CompetitionStatus.PENDING_HOS_APPROVAL
+    );
   });
 
-  const forwardedCount = competitions.filter((c) =>
-    isHod
-      ? Boolean(c.hodApproval?.approvedAt) ||
+  const forwardedCount = competitions.filter((c) => {
+    if (isHod) {
+      return (
+        Boolean(c.hodApproval?.approvedAt) ||
         [
-          CompetitionStatus.PENDING_HOS_APPROVAL,
+          CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
           CompetitionStatus.PENDING_DSW_APPROVAL,
-          CompetitionStatus.APPROVED_BY_DSW,
+          CompetitionStatus.PENDING_VC_APPROVAL,
+          CompetitionStatus.FINAL_APPROVED,
           CompetitionStatus.PUBLISHED,
           CompetitionStatus.REGISTRATION_OPEN,
-          CompetitionStatus.REGISTRATION_CLOSED,
         ].includes(c.status)
-      : Boolean(c.hosApproval?.approvedAt) ||
+      );
+    }
+    if (isAdminOffice) {
+      return (
+        Boolean((c as any).adminOfficeApproval?.approvedAt) ||
         [
           CompetitionStatus.PENDING_DSW_APPROVAL,
-          CompetitionStatus.APPROVED_BY_DSW,
-          CompetitionStatus.PUBLISHED,
-          CompetitionStatus.REGISTRATION_OPEN,
-          CompetitionStatus.REGISTRATION_CLOSED,
+          CompetitionStatus.PENDING_VC_APPROVAL,
+          CompetitionStatus.FINAL_APPROVED,
         ].includes(c.status)
-  ).length;
+      );
+    }
+    if (isVc) {
+      return (
+        Boolean((c as any).vcApproval?.approvedAt) ||
+        [CompetitionStatus.FINAL_APPROVED, CompetitionStatus.PUBLISHED, CompetitionStatus.REGISTRATION_OPEN].includes(c.status)
+      );
+    }
+    return Boolean(c.hosApproval?.approvedAt);
+  }).length;
 
   const publishedCount = competitions.filter((c) => c.isPublished).length;
 
@@ -111,15 +146,14 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
     if (!selectedComp) return;
     setSubmitting(true);
     try {
+      const payload = { action: reviewAction, remarks: reviewRemarks };
       const res = isHod
-        ? await api.hodReviewCompetition(selectedComp._id, {
-            action: reviewAction,
-            remarks: reviewRemarks,
-          })
-        : await api.hosReviewCompetition(selectedComp._id, {
-            action: reviewAction,
-            remarks: reviewRemarks,
-          });
+        ? await api.hodReviewCompetition(selectedComp._id, payload)
+        : isAdminOffice
+        ? await api.adminOfficeReviewCompetition(selectedComp._id, payload)
+        : isVc
+        ? await api.vcReviewCompetition(selectedComp._id, payload)
+        : await api.hosReviewCompetition(selectedComp._id, payload);
 
       if (res.success) {
         showToast(res.message || 'Review decision recorded!', 'success');
@@ -150,8 +184,12 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
           </div>
           <p className="text-xs text-slate-500 mt-1">
             {isHod
-              ? `Review faculty competition proposals from ${user?.department || 'your department'}, approve & forward to HOS, or initiate HOD proposals directly to HOS.`
-              : `Review HOD-endorsed proposals across ${user?.school?.name || 'your school'}, forward to DSW for final approval, and monitor school registrations.`}
+              ? `Review faculty proposals from ${user?.department || 'your department'}, approve & forward to Administrative Office.`
+              : isAdminOffice
+              ? 'Verify administrative compliance, supporting documents, and budget details before forwarding to DSW.'
+              : isVc
+              ? 'Final university approval authority for proposals endorsed by HOD, Administrative Office, and DSW.'
+              : `Review proposals across ${user?.school?.name || 'your school'} and monitor school registrations.`}
           </p>
         </div>
 

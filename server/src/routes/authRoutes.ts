@@ -1,13 +1,29 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
-import { School } from '../models/School.js';
 import { ENV } from '../config/env.js';
-import { authenticate, AuthRequest } from '../middleware/auth.js';
+import { authenticateAllowOnboarding, AuthRequest } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import { UserRole } from '../types/enums.js';
 import { logAudit } from '../services/auditService.js';
+import { issueEmailOtp, maskEmail, verifyEmailOtp } from '../services/otpService.js';
+import { sendAccountActivatedEmail } from '../services/emailService.js';
 
 const router = Router();
+
+const authRateLimiter = createRateLimiter({
+  name: 'auth-login',
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 25,
+  message: 'Too many authentication attempts. Please try again in 15 minutes.',
+});
+
+const otpRateLimiter = createRateLimiter({
+  name: 'auth-otp',
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  message: 'Too many OTP requests. Please wait before trying again.',
+});
 
 const generateTokens = (user: any) => {
   const token = jwt.sign(
@@ -23,31 +39,143 @@ const generateTokens = (user: any) => {
   return { token, refreshToken };
 };
 
-// POST /api/auth/login
-router.post('/login', async (req: Request, res: Response): Promise<void> => {
+function sanitizeUserResponse(user: any) {
+  return {
+    _id: user._id,
+    name: user.name,
+    email: user.email,
+    roles: user.roles,
+    school: user.school,
+    departmentId: user.departmentId,
+    department: user.department,
+    programme: user.programme,
+    semester: user.semester,
+    registrationNumber: user.registrationNumber,
+    employeeId: user.employeeId,
+    designation: user.designation,
+    avatarUrl: user.avatarUrl,
+    emailVerified: Boolean(user.emailVerified),
+    mustChangePassword: Boolean(user.mustChangePassword),
+    accountActivated: Boolean(user.accountActivated),
+    isActive: Boolean(user.isActive),
+  };
+}
+
+function validatePasswordStrength(password: string): string | null {
+  if (!password || password.length < 8) {
+    return 'Password must be at least 8 characters long.';
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Password must include at least one uppercase letter.';
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'Password must include at least one lowercase letter.';
+  }
+  if (!/[0-9]/.test(password)) {
+    return 'Password must include at least one number.';
+  }
+  if (!/[^A-Za-z0-9]/.test(password)) {
+    return 'Password must include at least one special character.';
+  }
+  return null;
+}
+
+// POST /api/auth/login - Supports Employee ID or Official Email + Password
+router.post('/login', authRateLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      res.status(400).json({ success: false, message: 'Email and password are required.' });
+    const { employeeId, email, identifier, password } = req.body;
+    const rawIdentifier = (identifier || employeeId || email || '').toString().trim();
+
+    if (!rawIdentifier || !password) {
+      res.status(400).json({ success: false, message: 'Employee ID / Email and password are required.' });
       return;
     }
 
-    const user = await User.findOne({ email: email.toLowerCase().trim() })
-      .populate('school')
-      .populate('departmentId');
+    const query = rawIdentifier.includes('@')
+      ? { email: rawIdentifier.toLowerCase() }
+      : { employeeId: rawIdentifier };
+
+    const user = await User.findOne(query).populate('school').populate('departmentId');
+
     if (!user) {
-      res.status(401).json({ success: false, message: 'Invalid email or password.' });
+      res.status(401).json({ success: false, message: 'Invalid credentials.' });
+      return;
+    }
+
+    // Brute-force lockout check
+    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
+      res.status(423).json({
+        success: false,
+        message: 'Account temporarily locked due to multiple failed login attempts. Please try again later.',
+      });
+      return;
+    }
+
+    if (!user.isActive) {
+      res.status(403).json({
+        success: false,
+        message: 'This account has been deactivated. Please contact the Technical System Administrator.',
+      });
       return;
     }
 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
-      res.status(401).json({ success: false, message: 'Invalid email or password.' });
+      user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+      if (user.failedLoginAttempts >= 5) {
+        user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+      }
+      await user.save();
+      res.status(401).json({ success: false, message: 'Invalid credentials.' });
       return;
     }
 
-    if (!user.isActive) {
-      res.status(403).json({ success: false, message: 'This account has been deactivated. Please contact DSW.' });
+    // Reset brute-force counters on valid password
+    if (user.failedLoginAttempts > 0 || user.lockUntil) {
+      user.failedLoginAttempts = 0;
+      user.lockUntil = undefined;
+      await user.save();
+    }
+
+    // Step 2: Email verification check
+    if (!user.emailVerified || !user.accountActivated) {
+      const otpResult = await issueEmailOtp({
+        userId: user._id,
+        email: user.email,
+        employeeName: user.name,
+        purpose: 'ACCOUNT_ACTIVATION',
+        enforceCooldown: false,
+      });
+
+      const onboardingTokens = generateTokens(user);
+      res.status(200).json({
+        success: true,
+        requiresEmailVerification: true,
+        requiresPasswordChange: Boolean(user.mustChangePassword),
+        maskedEmail: otpResult.maskedEmail,
+        message: 'Email verification required. An OTP has been sent to your registered university email.',
+        data: {
+          user: sanitizeUserResponse(user),
+          ...onboardingTokens,
+          ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
+        },
+      });
+      return;
+    }
+
+    // Step 3: Mandatory first-login password change check
+    if (user.mustChangePassword) {
+      const onboardingTokens = generateTokens(user);
+      res.status(200).json({
+        success: true,
+        requiresEmailVerification: false,
+        requiresPasswordChange: true,
+        message: 'Mandatory first-login password change required before accessing the dashboard.',
+        data: {
+          user: sanitizeUserResponse(user),
+          ...onboardingTokens,
+        },
+      });
       return;
     }
 
@@ -66,22 +194,10 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
 
     res.json({
       success: true,
+      requiresEmailVerification: false,
+      requiresPasswordChange: false,
       data: {
-        user: {
-          _id: user._id,
-          name: user.name,
-          email: user.email,
-          roles: user.roles,
-          school: user.school,
-          departmentId: user.departmentId,
-          department: user.department,
-          programme: user.programme,
-          semester: user.semester,
-          registrationNumber: user.registrationNumber,
-          employeeId: user.employeeId,
-          designation: user.designation,
-          avatarUrl: user.avatarUrl,
-        },
+        user: sanitizeUserResponse(user),
         ...tokens,
       },
     });
@@ -90,59 +206,416 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/auth/register (Student self-registration)
-router.post('/register', async (req: Request, res: Response): Promise<void> => {
+// POST /api/auth/register - Public self-registration is DISABLED (Module 1.1)
+router.post('/register', async (_req: Request, res: Response): Promise<void> => {
+  res.status(403).json({
+    success: false,
+    message:
+      'Open public registration is disabled. Only university employees imported by the Technical System Administrator can activate their accounts using their Employee ID.',
+  });
+});
+
+// POST /api/auth/activate/verify-credentials - Step 1 of employee activation
+router.post('/activate/verify-credentials', otpRateLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, email, password, schoolId, department, programme, semester, registrationNumber, phone } = req.body;
-    if (!name || !email || !password || !schoolId) {
-      res.status(400).json({ success: false, message: 'Name, email, password, and school are required.' });
+    const { employeeId, temporaryPassword } = req.body;
+    if (!employeeId || !temporaryPassword) {
+      res.status(400).json({ success: false, message: 'Employee ID and temporary password are required.' });
       return;
     }
 
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
-    if (existing) {
-      res.status(409).json({ success: false, message: 'A user with this email address already exists.' });
+    // Generic error message so we never leak whether an arbitrary Employee ID exists
+    const user = await User.findOne({ employeeId: employeeId.toString().trim() });
+    if (!user) {
+      res.status(401).json({ success: false, message: 'Invalid Employee ID or temporary password.' });
       return;
     }
 
-    const school = await School.findById(schoolId);
-    if (!school) {
-      res.status(400).json({ success: false, message: 'Invalid school selected.' });
+    if (!user.isActive) {
+      res.status(403).json({ success: false, message: 'Account is deactivated. Contact the Technical System Administrator.' });
       return;
     }
 
-    const user = new User({
-      name: name.trim(),
-      email: email.toLowerCase().trim(),
-      password,
-      roles: [UserRole.STUDENT],
-      school: school._id,
-      department: department?.trim(),
-      programme: programme?.trim(),
-      semester: semester ? Number(semester) : 1,
-      registrationNumber: registrationNumber?.trim() || `CTU-${Date.now().toString().slice(-6)}`,
-      phone: phone?.trim(),
-      isActive: true,
+    if (user.accountActivated && user.emailVerified && !user.mustChangePassword) {
+      res.status(409).json({
+        success: false,
+        message: 'This account is already activated. Please sign in directly.',
+      });
+      return;
+    }
+
+    const isMatch = await user.comparePassword(temporaryPassword);
+    if (!isMatch) {
+      res.status(401).json({ success: false, message: 'Invalid Employee ID or temporary password.' });
+      return;
+    }
+
+    const otpResult = await issueEmailOtp({
+      userId: user._id,
+      email: user.email,
+      employeeName: user.name,
+      purpose: 'ACCOUNT_ACTIVATION',
+      enforceCooldown: false,
     });
 
-    await user.save();
+    if (!otpResult.delivered) {
+      res.status(502).json({
+        success: false,
+        message: otpResult.message,
+      });
+      return;
+    }
+
     const tokens = generateTokens(user);
 
-    res.status(201).json({
+    res.json({
       success: true,
-      message: 'Student account created successfully.',
+      message: otpResult.message,
       data: {
-        user: {
-          _id: user._id,
-          name: user.name,
-          email: user.email,
-          roles: user.roles,
-          school,
-          department: user.department,
-          programme: user.programme,
-          semester: user.semester,
-          registrationNumber: user.registrationNumber,
+        maskedEmail: otpResult.maskedEmail,
+        user: sanitizeUserResponse(user),
+        ...tokens,
+        ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// POST /api/auth/activate/resend-otp - Resend OTP with 60s cooldown
+router.post(
+  '/activate/resend-otp',
+  otpRateLimiter,
+  authenticateAllowOnboarding,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const user = req.user!;
+      if (user.emailVerified && user.accountActivated) {
+        res.status(400).json({ success: false, message: 'Email is already verified.' });
+        return;
+      }
+
+      const otpResult = await issueEmailOtp({
+        userId: user._id,
+        email: user.email,
+        employeeName: user.name,
+        purpose: 'ACCOUNT_ACTIVATION',
+        enforceCooldown: true,
+      });
+
+      if (!otpResult.success) {
+        res.status(429).json({
+          success: false,
+          message: otpResult.message,
+          cooldownRemainingSeconds: otpResult.cooldownRemainingSeconds,
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        message: otpResult.message,
+        data: {
+          maskedEmail: otpResult.maskedEmail,
+          ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
         },
+      });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+);
+
+// POST /api/auth/activate/verify-otp - Verify 6-digit OTP & activate account
+router.post(
+  '/activate/verify-otp',
+  otpRateLimiter,
+  authenticateAllowOnboarding,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const { otp } = req.body;
+      if (!otp || typeof otp !== 'string') {
+        res.status(400).json({ success: false, message: 'Please provide the 6-digit OTP.' });
+        return;
+      }
+
+      const user = await User.findById(req.user!._id);
+      if (!user) {
+        res.status(404).json({ success: false, message: 'User not found.' });
+        return;
+      }
+
+      const verification = await verifyEmailOtp({
+        userId: user._id,
+        purpose: 'ACCOUNT_ACTIVATION',
+        otp: otp.trim(),
+      });
+
+      if (!verification.success) {
+        res.status(400).json({ success: false, message: verification.message });
+        return;
+      }
+
+      user.emailVerified = true;
+      user.accountActivated = true;
+      await user.save();
+
+      await sendAccountActivatedEmail({
+        to: user.email,
+        userId: user._id,
+        employeeName: user.name,
+        employeeId: user.employeeId,
+      });
+
+      await logAudit({
+        user: user._id,
+        userName: user.name,
+        role: user.roles[0],
+        action: 'EMAIL_VERIFIED_AND_ACTIVATED',
+        resourceType: 'USER',
+        resourceId: user._id.toString(),
+        remarks: `Verified email ${maskEmail(user.email)}`,
+        ipAddress: req.ip,
+      });
+
+      const tokens = generateTokens(user);
+      res.json({
+        success: true,
+        message: 'Email verification successful.',
+        requiresPasswordChange: Boolean(user.mustChangePassword),
+        data: {
+          user: sanitizeUserResponse(user),
+          ...tokens,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+);
+
+// POST /api/auth/change-password - Mandatory first-login or voluntary password change
+router.post(
+  '/change-password',
+  authRateLimiter,
+  authenticateAllowOnboarding,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const { currentPassword, newPassword, confirmPassword } = req.body;
+      if (!currentPassword || !newPassword || !confirmPassword) {
+        res.status(400).json({
+          success: false,
+          message: 'Current password, new password, and confirmation are required.',
+        });
+        return;
+      }
+
+      if (newPassword !== confirmPassword) {
+        res.status(400).json({ success: false, message: 'New password and confirmation do not match.' });
+        return;
+      }
+
+      const strengthError = validatePasswordStrength(newPassword);
+      if (strengthError) {
+        res.status(400).json({ success: false, message: strengthError });
+        return;
+      }
+
+      const user = await User.findById(req.user!._id).populate('school').populate('departmentId');
+      if (!user) {
+        res.status(404).json({ success: false, message: 'User not found.' });
+        return;
+      }
+
+      if (!user.emailVerified || !user.accountActivated) {
+        res.status(403).json({
+          success: false,
+          message: 'Please complete email verification before changing your password.',
+        });
+        return;
+      }
+
+      const isCurrentValid = await user.comparePassword(currentPassword);
+      if (!isCurrentValid) {
+        res.status(401).json({ success: false, message: 'Current temporary password is incorrect.' });
+        return;
+      }
+
+      const isSameAsOld = await user.comparePassword(newPassword);
+      if (isSameAsOld) {
+        res.status(400).json({
+          success: false,
+          message: 'New password must be different from your current temporary password.',
+        });
+        return;
+      }
+
+      user.password = newPassword;
+      user.mustChangePassword = false;
+      user.passwordChangedAt = new Date();
+      await user.save();
+
+      await logAudit({
+        user: user._id,
+        userName: user.name,
+        role: user.roles[0],
+        action: 'PASSWORD_CHANGED',
+        resourceType: 'USER',
+        resourceId: user._id.toString(),
+        remarks: 'User completed password update and invalidated prior tokens',
+        ipAddress: req.ip,
+      });
+
+      // Issue fresh token whose iat >= passwordChangedAt
+      const freshTokens = generateTokens(user);
+      res.json({
+        success: true,
+        message: 'Password updated successfully.',
+        data: {
+          user: sanitizeUserResponse(user),
+          ...freshTokens,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+);
+
+// POST /api/auth/forgot-password/request - Request OTP for password reset
+router.post('/forgot-password/request', otpRateLimiter, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { employeeId, email, identifier } = req.body;
+    const raw = (identifier || employeeId || email || '').toString().trim();
+    if (!raw) {
+      res.status(400).json({ success: false, message: 'Employee ID or Official Email is required.' });
+      return;
+    }
+
+    const query = raw.includes('@') ? { email: raw.toLowerCase() } : { employeeId: raw };
+    const user = await User.findOne(query);
+
+    // Do not reveal existence of arbitrary IDs/emails publicly
+    if (!user || !user.isActive) {
+      res.json({
+        success: true,
+        message: 'If a matching active university account exists, a password reset OTP has been sent to its registered email.',
+      });
+      return;
+    }
+
+    const otpResult = await issueEmailOtp({
+      userId: user._id,
+      email: user.email,
+      employeeName: user.name,
+      purpose: 'PASSWORD_RESET',
+      enforceCooldown: true,
+    });
+
+    if (!otpResult.success) {
+      res.status(429).json({ success: false, message: otpResult.message });
+      return;
+    }
+
+    res.json({
+      success: true,
+      message: 'If a matching active university account exists, a password reset OTP has been sent to its registered email.',
+      data: {
+        maskedEmail: otpResult.maskedEmail,
+        ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// POST /api/auth/forgot-password/reset - Verify OTP and reset password
+router.post('/forgot-password/reset', otpRateLimiter, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { identifier, employeeId, email, otp, newPassword, confirmPassword } = req.body;
+    const raw = (identifier || employeeId || email || '').toString().trim();
+
+    if (!raw || !otp || !newPassword || !confirmPassword) {
+      res.status(400).json({ success: false, message: 'All fields are required.' });
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ success: false, message: 'Passwords do not match.' });
+      return;
+    }
+
+    const strengthError = validatePasswordStrength(newPassword);
+    if (strengthError) {
+      res.status(400).json({ success: false, message: strengthError });
+      return;
+    }
+
+    const query = raw.includes('@') ? { email: raw.toLowerCase() } : { employeeId: raw };
+    const user = await User.findOne(query);
+    if (!user || !user.isActive) {
+      res.status(400).json({ success: false, message: 'Invalid OTP.' });
+      return;
+    }
+
+    const verification = await verifyEmailOtp({
+      userId: user._id,
+      purpose: 'PASSWORD_RESET',
+      otp: otp.toString().trim(),
+    });
+
+    if (!verification.success) {
+      res.status(400).json({ success: false, message: verification.message });
+      return;
+    }
+
+    user.password = newPassword;
+    user.mustChangePassword = false;
+    user.emailVerified = true;
+    user.accountActivated = true;
+    user.passwordChangedAt = new Date();
+    await user.save();
+
+    await logAudit({
+      user: user._id,
+      userName: user.name,
+      role: user.roles[0],
+      action: 'PASSWORD_RESET_COMPLETED',
+      resourceType: 'USER',
+      resourceId: user._id.toString(),
+      ipAddress: req.ip,
+    });
+
+    res.json({ success: true, message: 'Password reset successful. You may now sign in with your new password.' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// POST /api/auth/demo-switch - Switch role cleanly in development/demo environments
+router.post('/demo-switch', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { role } = req.body;
+    if (!role || !Object.values(UserRole).includes(role)) {
+      res.status(400).json({ success: false, message: 'Invalid role specified.' });
+      return;
+    }
+
+    const user = await User.findOne({ roles: role, isActive: true, emailVerified: true, mustChangePassword: false })
+      .populate('school')
+      .populate('departmentId');
+    if (!user) {
+      res.status(404).json({ success: false, message: `No active user found for role ${role}.` });
+      return;
+    }
+
+    const tokens = generateTokens(user);
+    res.json({
+      success: true,
+      data: {
+        user: sanitizeUserResponse(user),
         ...tokens,
       },
     });
@@ -152,68 +625,13 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
 });
 
 // GET /api/auth/me
-router.get('/me', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+router.get('/me', authenticateAllowOnboarding, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const user = await User.findById(req.userId)
-      .populate('school')
-      .populate('departmentId')
-      .select('-password');
-    if (!user) {
-      res.status(404).json({ success: false, message: 'User not found.' });
-      return;
-    }
-    res.json({ success: true, data: user });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-// POST /api/auth/switch-demo-role (Enables smooth evaluator testing across all 8 roles)
-router.post('/switch-demo-role', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { role } = req.body;
-    if (!role || !Object.values(UserRole).includes(role)) {
-      res.status(400).json({ success: false, message: 'Valid role is required.' });
-      return;
-    }
-
-    // Find the primary seeded user for this role (prefer exact primary role match first)
-    let user = await User.findOne({ 'roles.0': role, isActive: true })
+    const user = await User.findById(req.user!._id)
+      .select('-password')
       .populate('school')
       .populate('departmentId');
-    if (!user) {
-      user = await User.findOne({ roles: role, isActive: true })
-        .populate('school')
-        .populate('departmentId');
-    }
-    if (!user) {
-      res.status(404).json({ success: false, message: `No demo user found for role: ${role}` });
-      return;
-    }
-
-    const tokens = generateTokens(user);
-
-    res.json({
-      success: true,
-      data: {
-        user: {
-          _id: user._id,
-          name: user.name,
-          email: user.email,
-          roles: user.roles,
-          school: user.school,
-          departmentId: user.departmentId,
-          department: user.department,
-          programme: user.programme,
-          semester: user.semester,
-          registrationNumber: user.registrationNumber,
-          employeeId: user.employeeId,
-          designation: user.designation,
-          avatarUrl: user.avatarUrl,
-        },
-        ...tokens,
-      },
-    });
+    res.json({ success: true, data: user ? sanitizeUserResponse(user) : null });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }

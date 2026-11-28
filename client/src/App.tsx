@@ -11,7 +11,12 @@ import { DiscoveryPage } from './pages/DiscoveryPage';
 import { CompetitionDetailPage } from './pages/CompetitionDetailPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ChangePasswordPage } from './pages/ChangePasswordPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { CertificateVerifyPage } from './pages/CertificateVerifyPage';
+import { AdminOfficeDashboard } from './pages/admin-office/AdminOfficeDashboard';
+import { VcDashboard } from './pages/vc/VcDashboard';
+import { TechAdminDashboard } from './pages/tech-admin/TechAdminDashboard';
 import { DswDashboard } from './pages/dsw/DswDashboard';
 import { ProposalApprovalQueue } from './pages/dsw/ProposalApprovalQueue';
 import { CulturalCoordinatorManagement } from './pages/dsw/CulturalCoordinatorManagement';
@@ -54,10 +59,18 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode; allowedRoles?: UserR
     return <Navigate to="/login" replace />;
   }
 
+  // Enforce mandatory email verification and first-login password change before dashboard access
+  if (user.emailVerified === false || user.accountActivated === false) {
+    return <Navigate to="/register" state={{ step: 2 }} replace />;
+  }
+
+  if (user.mustChangePassword) {
+    return <Navigate to="/change-password" replace />;
+  }
+
   if (allowedRoles && allowedRoles.length > 0) {
-    const isSuper = user.roles.includes(UserRole.SUPER_ADMIN);
     const hasRole = user.roles.some((r) => allowedRoles.includes(r));
-    if (!isSuper && !hasRole) {
+    if (!hasRole) {
       return <Navigate to="/discover" replace />;
     }
   }
@@ -70,9 +83,21 @@ const RootRedirector: React.FC = () => {
   const { user, isLoading } = useAuth();
   if (isLoading) return null;
   if (!user) return <Navigate to="/discover" replace />;
+  if (user.emailVerified === false || user.accountActivated === false) {
+    return <Navigate to="/register" state={{ step: 2 }} replace />;
+  }
+  if (user.mustChangePassword) {
+    return <Navigate to="/change-password" replace />;
+  }
 
-  if (user.roles.includes(UserRole.DSW_ADMIN) || user.roles.includes(UserRole.SUPER_ADMIN)) {
+  if (user.roles.includes(UserRole.TECH_ADMIN)) {
+    return <Navigate to="/tech-admin/dashboard" replace />;
+  } else if (user.roles.includes(UserRole.VICE_CHANCELLOR) || user.roles.includes(UserRole.SUPER_ADMIN)) {
+    return <Navigate to="/vc/dashboard" replace />;
+  } else if (user.roles.includes(UserRole.DSW_ADMIN)) {
     return <Navigate to="/dsw/dashboard" replace />;
+  } else if (user.roles.includes(UserRole.ADMIN_OFFICE)) {
+    return <Navigate to="/admin-office/dashboard" replace />;
   } else if (user.roles.includes(UserRole.HOS) || user.roles.includes(UserRole.SCHOOL_COORDINATOR)) {
     return <Navigate to="/hos/dashboard" replace />;
   } else if (user.roles.includes(UserRole.HOD)) {
@@ -102,9 +127,12 @@ export function App() {
               <Route path="/verify-certificate/:certNumber" element={<CertificateVerifyPage />} />
             </Route>
 
-            {/* Standalone Auth Pages */}
+            {/* Standalone Auth & Onboarding Pages */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/activate" element={<RegisterPage />} />
+            <Route path="/change-password" element={<ChangePasswordPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
             {/* Authenticated Dashboard Pages inside Layout */}
             <Route
@@ -114,6 +142,11 @@ export function App() {
                 </ProtectedRoute>
               }
             >
+              {/* Vice Chancellor, Admin Office, Tech Admin */}
+              <Route path="/vc/dashboard" element={<VcDashboard />} />
+              <Route path="/admin-office/dashboard" element={<AdminOfficeDashboard />} />
+              <Route path="/tech-admin/dashboard" element={<TechAdminDashboard />} />
+
               {/* DSW & Super Admin */}
               <Route path="/dsw/dashboard" element={<DswDashboard />} />
               <Route path="/dsw/approval-queue" element={<ProposalApprovalQueue />} />

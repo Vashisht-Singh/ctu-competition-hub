@@ -68,14 +68,26 @@ function buildQuery(params: Record<string, any> = {}): string {
 }
 
 export const api = {
-  // Authentication
-  login: (credentials: { email: string; password: string }) =>
+  // Authentication & Onboarding
+  login: (credentials: { identifier?: string; email?: string; employeeId?: string; password: string }) =>
     request('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
   registerStudent: (userData: any) =>
     request('/auth/register', { method: 'POST', body: JSON.stringify(userData) }),
+  verifyActivationCredentials: (data: { employeeId: string; temporaryPassword: string }) =>
+    request('/auth/activate/verify-credentials', { method: 'POST', body: JSON.stringify(data) }),
+  verifyActivationOtp: (otp: string) =>
+    request('/auth/activate/verify-otp', { method: 'POST', body: JSON.stringify({ otp }) }),
+  resendActivationOtp: () =>
+    request('/auth/activate/resend-otp', { method: 'POST' }),
+  changePassword: (data: { currentPassword: string; newPassword: string; confirmPassword: string }) =>
+    request('/auth/change-password', { method: 'POST', body: JSON.stringify(data) }),
+  requestPasswordReset: (identifier: string) =>
+    request('/auth/forgot-password/request', { method: 'POST', body: JSON.stringify({ identifier }) }),
+  resetPasswordWithOtp: (data: { identifier: string; otp: string; newPassword: string; confirmPassword: string }) =>
+    request('/auth/forgot-password/reset', { method: 'POST', body: JSON.stringify(data) }),
   getMe: () => request('/auth/me'),
   switchDemoRole: (role: string) =>
-    request('/auth/switch-demo-role', { method: 'POST', body: JSON.stringify({ role }) }),
+    request('/auth/demo-switch', { method: 'POST', body: JSON.stringify({ role }) }),
 
   // Competitions & Approval Hierarchy
   getPublicCompetitions: (params: Record<string, any> = {}) =>
@@ -94,10 +106,14 @@ export const api = {
     request(`/competitions/${id}/submit`, { method: 'POST', body: JSON.stringify({ remarks }) }),
   hodReviewCompetition: (id: string, reviewData: { action: string; remarks: string }) =>
     request(`/competitions/${id}/hod-review`, { method: 'POST', body: JSON.stringify(reviewData) }),
+  adminOfficeReviewCompetition: (id: string, reviewData: { action: string; remarks: string }) =>
+    request(`/competitions/${id}/admin-office-review`, { method: 'POST', body: JSON.stringify(reviewData) }),
   hosReviewCompetition: (id: string, reviewData: { action: string; remarks: string }) =>
     request(`/competitions/${id}/hos-review`, { method: 'POST', body: JSON.stringify(reviewData) }),
   dswReviewCompetition: (id: string, reviewData: { action: string; remarks: string; centralCoordinatorId?: string }) =>
     request(`/competitions/${id}/dsw-review`, { method: 'POST', body: JSON.stringify(reviewData) }),
+  vcReviewCompetition: (id: string, reviewData: { action: string; remarks: string }) =>
+    request(`/competitions/${id}/vc-review`, { method: 'POST', body: JSON.stringify(reviewData) }),
   reviewCompetition: (id: string, reviewData: { action: string; remarks: string; centralCoordinatorId?: string }) =>
     request(`/competitions/${id}/review`, { method: 'POST', body: JSON.stringify(reviewData) }),
   publishCompetition: (id: string, remarks?: string) =>
@@ -191,4 +207,40 @@ export const api = {
   getChatWelcome: () => request('/chat/welcome'),
   askChatbot: (message: string, history: Array<{ sender: 'user' | 'bot'; text: string }> = []) =>
     request('/chat/ask', { method: 'POST', body: JSON.stringify({ message, history }) }),
+
+  // Technical System Administrator (TECH_ADMIN only)
+  previewEmployeeImport: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/tech-admin/employees/preview`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    return res.json();
+  },
+  commitEmployeeImport: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/tech-admin/employees/import`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    return res.json();
+  },
+  getEmployeeTemplateUrl: () => `${API_BASE}/tech-admin/employees/template`,
+  getTechAdminEmployees: (params: Record<string, any> = {}) =>
+    request(`/tech-admin/employees${buildQuery(params)}`),
+  updateEmployeeRole: (id: string, role: string) =>
+    request(`/tech-admin/employees/${id}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  updateEmployeeStatus: (id: string, isActive: boolean) =>
+    request(`/tech-admin/employees/${id}/status`, { method: 'PATCH', body: JSON.stringify({ isActive }) }),
+  getSmtpConfig: () => request('/tech-admin/smtp-config'),
+  updateSmtpConfig: (cfg: any) =>
+    request('/tech-admin/smtp-config', { method: 'PUT', body: JSON.stringify(cfg) }),
+  getEmailLogs: () => request('/tech-admin/email-logs'),
+  retryEmailLog: (id: string) => request(`/tech-admin/email-logs/${id}/retry`, { method: 'POST' }),
 };

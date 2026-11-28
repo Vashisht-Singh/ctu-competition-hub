@@ -2,11 +2,22 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
 import { api, getAuthToken, setAuthToken, removeAuthToken } from '../services/api';
 
+export interface LoginResult {
+  success: boolean;
+  message?: string;
+  requiresEmailVerification?: boolean;
+  requiresPasswordChange?: boolean;
+  maskedEmail?: string;
+  devOtp?: string;
+  user?: User;
+}
+
 interface AuthContextType {
   user: User | null;
   token: string | null;
   isLoading: boolean;
-  login: (credentials: { email: string; password: string }) => Promise<{ success: boolean; message?: string }>;
+  login: (credentials: { identifier?: string; email?: string; employeeId?: string; password: string }) => Promise<LoginResult>;
+  setSession: (userData: User, newToken: string) => void;
   logout: () => void;
   switchRole: (role: UserRole) => Promise<{ success: boolean; message?: string }>;
   hasRole: (role: UserRole) => boolean;
@@ -20,6 +31,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(getAuthToken());
   const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  const setSession = (userData: User, newToken: string) => {
+    setAuthToken(newToken);
+    setToken(newToken);
+    setUser(userData);
+  };
 
   const refreshUser = async () => {
     try {
@@ -48,19 +65,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [token]);
 
-  const login = async (credentials: { email: string; password: string }): Promise<{ success: boolean; message?: string }> => {
+  const login = async (credentials: {
+    identifier?: string;
+    email?: string;
+    employeeId?: string;
+    password: string;
+  }): Promise<LoginResult> => {
     setIsLoading(true);
     try {
-      const res = await api.login(credentials);
+      const res: any = await api.login(credentials);
       if (res.success && res.data) {
         setAuthToken(res.data.token);
         setToken(res.data.token);
         setUser(res.data.user);
         setIsLoading(false);
-        return { success: true };
+        return {
+          success: true,
+          requiresEmailVerification: Boolean(res.requiresEmailVerification),
+          requiresPasswordChange: Boolean(res.requiresPasswordChange),
+          maskedEmail: res.maskedEmail,
+          devOtp: res.data.devOtp,
+          user: res.data.user,
+        };
       }
       setIsLoading(false);
-      return { success: false, message: res.message || 'Invalid email or password.' };
+      return { success: false, message: res.message || 'Invalid credentials.' };
     } catch (err: any) {
       setIsLoading(false);
       return { success: false, message: err?.message || 'Login failed. Please check network connection.' };
@@ -94,13 +123,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasRole = (role: UserRole): boolean => {
     if (!user) return false;
-    if (user.roles.includes(UserRole.SUPER_ADMIN)) return true;
     return user.roles.includes(role);
   };
 
   const hasAnyRole = (roles: UserRole[]): boolean => {
     if (!user) return false;
-    if (user.roles.includes(UserRole.SUPER_ADMIN)) return true;
     return user.roles.some((r) => roles.includes(r));
   };
 
@@ -111,6 +138,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         isLoading,
         login,
+        setSession,
         logout,
         switchRole,
         hasRole,

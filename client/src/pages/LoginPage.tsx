@@ -10,20 +10,56 @@ export const LoginPage: React.FC = () => {
   const { showToast } = useNotification();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('dsw@ctuniversity.in');
+  const [identifier, setIdentifier] = useState('dsw@ctuniversity.in');
   const [password, setPassword] = useState('ctu@12345');
   const [loading, setLoading] = useState(false);
+
+  const navigateForRoles = (roles: UserRole[] = []) => {
+    if (roles.includes(UserRole.TECH_ADMIN)) {
+      navigate('/tech-admin/dashboard');
+    } else if (roles.includes(UserRole.VICE_CHANCELLOR) || roles.includes(UserRole.SUPER_ADMIN)) {
+      navigate('/vc/dashboard');
+    } else if (roles.includes(UserRole.DSW_ADMIN)) {
+      navigate('/dsw/dashboard');
+    } else if (roles.includes(UserRole.ADMIN_OFFICE)) {
+      navigate('/admin-office/dashboard');
+    } else if (roles.includes(UserRole.HOS) || roles.includes(UserRole.SCHOOL_COORDINATOR)) {
+      navigate('/hos/dashboard');
+    } else if (roles.includes(UserRole.HOD)) {
+      navigate('/hod/dashboard');
+    } else if (roles.includes(UserRole.CULTURAL_COORDINATOR)) {
+      navigate('/cultural/dashboard');
+    } else if (roles.includes(UserRole.FACULTY)) {
+      navigate('/faculty/dashboard');
+    } else if (roles.includes(UserRole.JUDGE)) {
+      navigate('/judging/dashboard');
+    } else {
+      navigate('/student/dashboard');
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const result = await login({ email, password });
+      const result = await login({ identifier: identifier.trim(), password });
       if (result.success) {
+        if (result.requiresEmailVerification) {
+          showToast('Email verification OTP sent to your official email.', 'info');
+          navigate('/register', {
+            state: { step: 2, maskedEmail: result.maskedEmail, devOtp: result.devOtp },
+          });
+          return;
+        }
+        if (result.requiresPasswordChange) {
+          showToast('Please update your temporary password to continue.', 'info');
+          navigate('/change-password');
+          return;
+        }
         showToast('Login successful!', 'success');
-        navigate('/dsw/dashboard');
+        navigateForRoles(result.user?.roles || []);
       } else {
-        showToast(result.message || 'Invalid email or password. Use demo quick switcher below.', 'error');
+        showToast(result.message || 'Invalid credentials.', 'error');
       }
     } catch {
       showToast('Login failed. Please check network connection.', 'error');
@@ -37,22 +73,8 @@ export const LoginPage: React.FC = () => {
     try {
       const result = await switchRole(role);
       if (result.success) {
-        showToast(`Signed in as ${role.replace('_', ' ')}!`, 'success');
-        if (role === UserRole.DSW_ADMIN || role === UserRole.SUPER_ADMIN) {
-          navigate('/dsw/dashboard');
-        } else if (role === UserRole.HOS || role === UserRole.SCHOOL_COORDINATOR) {
-          navigate('/hos/dashboard');
-        } else if (role === UserRole.HOD) {
-          navigate('/hod/dashboard');
-        } else if (role === UserRole.CULTURAL_COORDINATOR) {
-          navigate('/cultural/dashboard');
-        } else if (role === UserRole.FACULTY) {
-          navigate('/faculty/dashboard');
-        } else if (role === UserRole.JUDGE) {
-          navigate('/judging/dashboard');
-        } else {
-          navigate('/student/dashboard');
-        }
+        showToast(`Signed in as ${role.replace(/_/g, ' ')}!`, 'success');
+        navigateForRoles([role]);
       } else {
         showToast(result.message || 'Quick role switch failed. Please try again.', 'error');
       }
@@ -78,16 +100,16 @@ export const LoginPage: React.FC = () => {
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Institutional Email
+                Employee ID or Institutional Email
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="email"
+                  type="text"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@ctuniversity.in"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="CTU-EMP-101 or name@ctuniversity.in"
                   className="w-full pl-10 pr-4 py-2.5 text-xs rounded-xl border border-slate-200 bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
               </div>
@@ -129,19 +151,27 @@ export const LoginPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 text-xs">
               <button
                 type="button"
+                onClick={() => handleQuickRole(UserRole.VICE_CHANCELLOR)}
+                className="p-2.5 rounded-xl border border-amber-300 bg-amber-50/70 hover:bg-amber-100/60 text-left font-bold text-amber-950 transition-colors"
+              >
+                🏛️ Vice Chancellor
+                <span className="block text-[10px] font-normal text-amber-700">Final Approval</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => handleQuickRole(UserRole.DSW_ADMIN)}
                 className="p-2.5 rounded-xl border border-blue-200 bg-blue-50/50 hover:bg-blue-100/50 text-left font-bold text-blue-900 transition-colors"
               >
                 👑 DSW Admin
-                <span className="block text-[10px] font-normal text-blue-600">Director Welfare</span>
+                <span className="block text-[10px] font-normal text-blue-600">Stage 4 Review</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickRole(UserRole.HOS)}
-                className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-left font-bold text-slate-800 transition-colors"
+                onClick={() => handleQuickRole(UserRole.ADMIN_OFFICE)}
+                className="p-2.5 rounded-xl border border-cyan-200 bg-cyan-50/50 hover:bg-cyan-100/50 text-left font-bold text-cyan-900 transition-colors"
               >
-                🏛️ HOS / School Head
-                <span className="block text-[10px] font-normal text-slate-500">SOET Approval</span>
+                🏢 Admin Office
+                <span className="block text-[10px] font-normal text-cyan-700">Stage 3 Scrutiny</span>
               </button>
               <button
                 type="button"
@@ -149,15 +179,7 @@ export const LoginPage: React.FC = () => {
                 className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 hover:bg-indigo-100/50 text-left font-bold text-indigo-900 transition-colors"
               >
                 📋 HOD (CSE)
-                <span className="block text-[10px] font-normal text-indigo-600">Dept Approval</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickRole(UserRole.CULTURAL_COORDINATOR)}
-                className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-left font-bold text-slate-800 transition-colors"
-              >
-                🎭 Cultural Coord
-                <span className="block text-[10px] font-normal text-slate-500">Contingents</span>
+                <span className="block text-[10px] font-normal text-indigo-600">Stage 2 Dept</span>
               </button>
               <button
                 type="button"
@@ -165,7 +187,15 @@ export const LoginPage: React.FC = () => {
                 className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-left font-bold text-slate-800 transition-colors"
               >
                 👨‍🏫 Faculty Member
-                <span className="block text-[10px] font-normal text-slate-500">Duties & Evid.</span>
+                <span className="block text-[10px] font-normal text-slate-500">Stage 1 Proposal</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickRole(UserRole.TECH_ADMIN)}
+                className="p-2.5 rounded-xl border border-rose-200 bg-rose-50/50 hover:bg-rose-100/50 text-left font-bold text-rose-900 transition-colors"
+              >
+                ⚙️ Tech Admin
+                <span className="block text-[10px] font-normal text-rose-700">CSV/SMTP/Users</span>
               </button>
               <button
                 type="button"
@@ -186,9 +216,12 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="text-center text-xs text-slate-500 pt-2 flex items-center justify-between">
+          <div className="text-center text-xs text-slate-500 pt-2 flex items-center justify-between gap-2 flex-wrap">
             <Link to="/register" className="font-semibold text-blue-600 hover:underline">
-              New Student? Register here
+              Activate Employee Account
+            </Link>
+            <Link to="/forgot-password" className="font-semibold text-indigo-600 hover:underline">
+              Forgot Password?
             </Link>
             <Link to="/discover" className="font-semibold text-slate-600 hover:underline">
               Browse Events

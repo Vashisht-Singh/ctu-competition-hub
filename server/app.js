@@ -1,12 +1,7 @@
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res, err) => function __init() {
-  if (err) throw err[0];
-  try {
-    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-  } catch (e) {
-    throw err = [e], e;
-  }
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -20,7 +15,10 @@ var init_enums = __esm({
     "use strict";
     UserRole = /* @__PURE__ */ ((UserRole2) => {
       UserRole2["SUPER_ADMIN"] = "SUPER_ADMIN";
+      UserRole2["VICE_CHANCELLOR"] = "VICE_CHANCELLOR";
       UserRole2["DSW_ADMIN"] = "DSW_ADMIN";
+      UserRole2["ADMIN_OFFICE"] = "ADMIN_OFFICE";
+      UserRole2["TECH_ADMIN"] = "TECH_ADMIN";
       UserRole2["HOS"] = "HOS";
       UserRole2["HOD"] = "HOD";
       UserRole2["SCHOOL_COORDINATOR"] = "SCHOOL_COORDINATOR";
@@ -35,8 +33,10 @@ var init_enums = __esm({
     ApprovalLevel = /* @__PURE__ */ ((ApprovalLevel2) => {
       ApprovalLevel2["NONE"] = "NONE";
       ApprovalLevel2["HOD"] = "HOD";
+      ApprovalLevel2["ADMIN_OFFICE"] = "ADMIN_OFFICE";
       ApprovalLevel2["HOS"] = "HOS";
       ApprovalLevel2["DSW"] = "DSW";
+      ApprovalLevel2["VC"] = "VC";
       return ApprovalLevel2;
     })(ApprovalLevel || {});
     CompetitionScope = /* @__PURE__ */ ((CompetitionScope2) => {
@@ -64,8 +64,19 @@ var init_enums = __esm({
       CompetitionStatus3["DRAFT"] = "DRAFT";
       CompetitionStatus3["SUBMITTED_TO_HOD"] = "SUBMITTED_TO_HOD";
       CompetitionStatus3["PENDING_HOD_APPROVAL"] = "PENDING_HOD_APPROVAL";
+      CompetitionStatus3["RETURNED_BY_HOD"] = "RETURNED_BY_HOD";
+      CompetitionStatus3["REJECTED_BY_HOD"] = "REJECTED_BY_HOD";
+      CompetitionStatus3["PENDING_ADMIN_OFFICE_APPROVAL"] = "PENDING_ADMIN_OFFICE_APPROVAL";
+      CompetitionStatus3["RETURNED_BY_ADMIN_OFFICE"] = "RETURNED_BY_ADMIN_OFFICE";
+      CompetitionStatus3["REJECTED_BY_ADMIN_OFFICE"] = "REJECTED_BY_ADMIN_OFFICE";
       CompetitionStatus3["PENDING_HOS_APPROVAL"] = "PENDING_HOS_APPROVAL";
       CompetitionStatus3["PENDING_DSW_APPROVAL"] = "PENDING_DSW_APPROVAL";
+      CompetitionStatus3["RETURNED_BY_DSW"] = "RETURNED_BY_DSW";
+      CompetitionStatus3["REJECTED_BY_DSW"] = "REJECTED_BY_DSW";
+      CompetitionStatus3["PENDING_VC_APPROVAL"] = "PENDING_VC_APPROVAL";
+      CompetitionStatus3["RETURNED_BY_VC"] = "RETURNED_BY_VC";
+      CompetitionStatus3["REJECTED_BY_VC"] = "REJECTED_BY_VC";
+      CompetitionStatus3["FINAL_APPROVED"] = "FINAL_APPROVED";
       CompetitionStatus3["CHANGES_REQUESTED"] = "CHANGES_REQUESTED";
       CompetitionStatus3["APPROVED_BY_DSW"] = "APPROVED_BY_DSW";
       CompetitionStatus3["SUBMITTED"] = "SUBMITTED";
@@ -175,10 +186,18 @@ var init_User = __esm({
         programme: { type: String, trim: true },
         semester: { type: Number, min: 1, max: 12 },
         registrationNumber: { type: String, trim: true, index: true },
-        employeeId: { type: String, trim: true, index: true },
+        employeeId: { type: String, trim: true, unique: true, sparse: true, index: true },
         phone: { type: String, trim: true },
         avatarUrl: { type: String },
         designation: { type: String, trim: true },
+        emailVerified: { type: Boolean, default: true },
+        mustChangePassword: { type: Boolean, default: false },
+        accountActivated: { type: Boolean, default: true },
+        passwordChangedAt: { type: Date },
+        failedLoginAttempts: { type: Number, default: 0 },
+        lockUntil: { type: Date },
+        importedBy: { type: Schema.Types.ObjectId, ref: "User" },
+        importedAt: { type: Date },
         isActive: { type: Boolean, default: true }
       },
       { timestamps: true }
@@ -272,7 +291,16 @@ import morgan from "morgan";
 
 // src/config/env.ts
 import dotenv from "dotenv";
+import path from "path";
+import { fileURLToPath } from "url";
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 dotenv.config();
+var smtpHost = (process.env.SMTP_HOST || "smtp.gmail.com").trim();
+var smtpUser = (process.env.SMTP_USER || "").trim();
+var rawSmtpPass = (process.env.SMTP_PASSWORD || "").trim();
+var smtpPassword = smtpHost.includes("gmail.com") ? rawSmtpPass.replace(/\s+/g, "") : rawSmtpPass;
 var ENV = {
   PORT: process.env.PORT || 5e3,
   MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://vashishtsandhu_db_user:TJ8jxQgCdpg9fWZ6@cluster0.ixwtbna.mongodb.net/ctu_competition_hub?retryWrites=true&w=majority",
@@ -281,7 +309,14 @@ var ENV = {
   JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || "ctu_super_secure_refresh_secret_key_2026_dsw_competition_hub",
   NODE_ENV: process.env.NODE_ENV || "development",
   CLIENT_URL: process.env.CLIENT_URL || "http://localhost:5173",
-  GEMINI_API_KEY: process.env.GEMINI_API_KEY || ""
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY || "",
+  SMTP_HOST: smtpHost,
+  SMTP_PORT: Number(process.env.SMTP_PORT || 587),
+  SMTP_USER: smtpUser,
+  SMTP_PASSWORD: smtpPassword,
+  EMAIL_FROM: (process.env.EMAIL_FROM || smtpUser || "noreply@ctuniversity.in").trim(),
+  SMTP_SECURE: process.env.SMTP_SECURE === "true",
+  SMTP_TEST_MODE: process.env.SMTP_TEST_MODE === "true" || !smtpUser || !smtpPassword
 };
 
 // src/middleware/errorHandler.ts
@@ -485,7 +520,7 @@ var CompetitionSchema = new Schema4(
     proposalCode: { type: String, trim: true },
     creatorRoleAtSubmission: {
       type: String,
-      enum: ["FACULTY", "HOD", "HOS", "DSW"]
+      enum: ["FACULTY", "HOD", "HOS", "ADMIN_OFFICE", "DSW", "VC"]
     },
     currentApprovalLevel: {
       type: String,
@@ -503,12 +538,22 @@ var CompetitionSchema = new Schema4(
       approvedAt: { type: Date },
       remarks: { type: String, trim: true }
     },
+    adminOfficeApproval: {
+      approvedBy: { type: Schema4.Types.ObjectId, ref: "User" },
+      approvedAt: { type: Date },
+      remarks: { type: String, trim: true }
+    },
     hosApproval: {
       approvedBy: { type: Schema4.Types.ObjectId, ref: "User" },
       approvedAt: { type: Date },
       remarks: { type: String, trim: true }
     },
     dswApproval: {
+      approvedBy: { type: Schema4.Types.ObjectId, ref: "User" },
+      approvedAt: { type: Date },
+      remarks: { type: String, trim: true }
+    },
+    vcApproval: {
       approvedBy: { type: Schema4.Types.ObjectId, ref: "User" },
       approvedAt: { type: Date },
       remarks: { type: String, trim: true }
@@ -523,8 +568,10 @@ var CompetitionSchema = new Schema4(
     publishedAt: { type: Date },
     submissionRemarks: { type: String, trim: true },
     hodRemarks: { type: String, trim: true },
+    adminOfficeRemarks: { type: String, trim: true },
     hosRemarks: { type: String, trim: true },
     dswRemarks: { type: String, trim: true },
+    vcRemarks: { type: String, trim: true },
     rejectionReason: { type: String, trim: true },
     revisionNotes: { type: String, trim: true },
     approvalAuditTrail: [
@@ -574,9 +621,33 @@ var CompetitionProposalSchema = new Schema5(
     },
     submittedAt: { type: Date },
     hodApprovedAt: { type: Date },
+    adminOfficeApprovedAt: { type: Date },
     hosApprovedAt: { type: Date },
     dswApprovedAt: { type: Date },
+    vcApprovedAt: { type: Date },
     publishedAt: { type: Date },
+    hodApprovalStatus: {
+      type: String,
+      enum: ["PENDING", "APPROVED", "RETURNED", "REJECTED", "SKIPPED"],
+      default: "PENDING"
+    },
+    administrativeApprovalStatus: {
+      type: String,
+      enum: ["PENDING", "APPROVED", "RETURNED", "REJECTED", "SKIPPED"],
+      default: "PENDING"
+    },
+    dswApprovalStatus: {
+      type: String,
+      enum: ["PENDING", "APPROVED", "RETURNED", "REJECTED", "SKIPPED"],
+      default: "PENDING"
+    },
+    vcApprovalStatus: {
+      type: String,
+      enum: ["PENDING", "APPROVED", "RETURNED", "REJECTED", "SKIPPED"],
+      default: "PENDING"
+    },
+    currentApprovalStage: { type: String, default: "DRAFT" },
+    finalStatus: { type: String, default: "PENDING" },
     version: { type: Number, default: 1 }
   },
   { timestamps: true }
@@ -1937,12 +2008,16 @@ init_Department();
 
 // src/middleware/rbac.ts
 init_enums();
-var isDswRole = (roles = []) => roles.includes("SUPER_ADMIN" /* SUPER_ADMIN */) || roles.includes("DSW_ADMIN" /* DSW_ADMIN */);
+var isVcRole = (roles = []) => roles.includes("VICE_CHANCELLOR" /* VICE_CHANCELLOR */) || roles.includes("SUPER_ADMIN" /* SUPER_ADMIN */);
+var isDswRole = (roles = []) => roles.includes("DSW_ADMIN" /* DSW_ADMIN */);
+var isAdminOfficeRole = (roles = []) => roles.includes("ADMIN_OFFICE" /* ADMIN_OFFICE */);
 var isHosRole = (roles = []) => roles.includes("HOS" /* HOS */) || roles.includes("SCHOOL_COORDINATOR" /* SCHOOL_COORDINATOR */);
 var isHodRole = (roles = []) => roles.includes("HOD" /* HOD */);
 var isFacultyOrCoordRole = (roles = []) => roles.includes("FACULTY" /* FACULTY */) || roles.includes("CULTURAL_COORDINATOR" /* CULTURAL_COORDINATOR */) || roles.includes("COMPETITION_ORGANIZER" /* COMPETITION_ORGANIZER */);
 var getUserHierarchyOrigin = (roles = []) => {
+  if (isVcRole(roles)) return "VC";
   if (isDswRole(roles)) return "DSW";
+  if (isAdminOfficeRole(roles)) return "ADMIN_OFFICE";
   if (isHosRole(roles)) return "HOS";
   if (isHodRole(roles)) return "HOD";
   if (isFacultyOrCoordRole(roles)) return "FACULTY";
@@ -1954,9 +2029,6 @@ var requireRoles = (...allowedRoles) => {
       res.status(401).json({ success: false, message: "Unauthorized. Authentication required." });
       return;
     }
-    if (isDswRole(req.userRoles)) {
-      return next();
-    }
     const hasAllowedRole = req.userRoles.some((role) => allowedRoles.includes(role));
     if (!hasAllowedRole) {
       res.status(403).json({
@@ -1968,23 +2040,8 @@ var requireRoles = (...allowedRoles) => {
     next();
   };
 };
-var requireExactRoles = (...allowedRoles) => {
-  return (req, res, next) => {
-    if (!req.user || !req.userRoles) {
-      res.status(401).json({ success: false, message: "Unauthorized. Authentication required." });
-      return;
-    }
-    const hasAllowedRole = req.userRoles.some((role) => allowedRoles.includes(role));
-    if (!hasAllowedRole) {
-      res.status(403).json({
-        success: false,
-        message: `Forbidden. Requires one of roles: [${allowedRoles.join(", ")}]`
-      });
-      return;
-    }
-    next();
-  };
-};
+var requireExactRoles = (...allowedRoles) => requireRoles(...allowedRoles);
+var requireTechAdmin = requireRoles("TECH_ADMIN" /* TECH_ADMIN */);
 
 // src/services/hierarchyService.ts
 function computeEffectiveStatus(comp) {
@@ -2014,25 +2071,32 @@ function computeEffectiveStatus(comp) {
 }
 function getInitialSubmissionRoute(roles) {
   const origin = getUserHierarchyOrigin(roles) || "FACULTY";
-  if (origin === "DSW") {
+  if (origin === "VC") {
     return {
-      origin: "DSW",
-      status: "APPROVED_BY_DSW" /* APPROVED_BY_DSW */,
+      origin: "VC",
+      status: "FINAL_APPROVED" /* FINAL_APPROVED */,
       level: "NONE" /* NONE */
     };
   }
-  if (origin === "HOS") {
+  if (origin === "DSW") {
     return {
-      origin: "HOS",
+      origin: "DSW",
+      status: "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */,
+      level: "VC" /* VC */
+    };
+  }
+  if (origin === "ADMIN_OFFICE") {
+    return {
+      origin: "ADMIN_OFFICE",
       status: "PENDING_DSW_APPROVAL" /* PENDING_DSW_APPROVAL */,
       level: "DSW" /* DSW */
     };
   }
-  if (origin === "HOD") {
+  if (origin === "HOS" || origin === "HOD") {
     return {
-      origin: "HOD",
-      status: "PENDING_HOS_APPROVAL" /* PENDING_HOS_APPROVAL */,
-      level: "HOS" /* HOS */
+      origin: origin === "HOS" ? "HOS" : "HOD",
+      status: "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */,
+      level: "ADMIN_OFFICE" /* ADMIN_OFFICE */
     };
   }
   return {
@@ -2090,9 +2154,36 @@ async function recordApprovalTransition(params) {
     proposal.returnedFromLevel = returnedFromLevel !== void 0 ? returnedFromLevel : proposal.returnedFromLevel;
     proposal.status = newStatus;
     if (decision === "SUBMITTED" && !proposal.submittedAt) proposal.submittedAt = now;
-    if (decision === "APPROVED" && approvalLevel === "HOD" /* HOD */) proposal.hodApprovedAt = now;
-    if (decision === "APPROVED" && approvalLevel === "HOS" /* HOS */) proposal.hosApprovedAt = now;
-    if (decision === "APPROVED" && approvalLevel === "DSW" /* DSW */) proposal.dswApprovedAt = now;
+    if (decision === "APPROVED") {
+      if (approvalLevel === "HOD" /* HOD */) {
+        proposal.hodApprovedAt = now;
+        proposal.hodApprovalStatus = "APPROVED";
+      } else if (approvalLevel === "ADMIN_OFFICE" /* ADMIN_OFFICE */) {
+        proposal.adminOfficeApprovedAt = now;
+        proposal.administrativeApprovalStatus = "APPROVED";
+      } else if (approvalLevel === "HOS" /* HOS */) {
+        proposal.hosApprovedAt = now;
+      } else if (approvalLevel === "DSW" /* DSW */) {
+        proposal.dswApprovedAt = now;
+        proposal.dswApprovalStatus = "APPROVED";
+      } else if (approvalLevel === "VC" /* VC */) {
+        proposal.vcApprovedAt = now;
+        proposal.vcApprovalStatus = "APPROVED";
+        proposal.finalStatus = "FINAL_APPROVED";
+      }
+    } else if (decision === "REJECTED") {
+      if (approvalLevel === "HOD" /* HOD */) proposal.hodApprovalStatus = "REJECTED";
+      if (approvalLevel === "ADMIN_OFFICE" /* ADMIN_OFFICE */) proposal.administrativeApprovalStatus = "REJECTED";
+      if (approvalLevel === "DSW" /* DSW */) proposal.dswApprovalStatus = "REJECTED";
+      if (approvalLevel === "VC" /* VC */) proposal.vcApprovalStatus = "REJECTED";
+      proposal.finalStatus = "REJECTED";
+    } else if (decision === "CHANGES_REQUESTED") {
+      if (approvalLevel === "HOD" /* HOD */) proposal.hodApprovalStatus = "RETURNED";
+      if (approvalLevel === "ADMIN_OFFICE" /* ADMIN_OFFICE */) proposal.administrativeApprovalStatus = "RETURNED";
+      if (approvalLevel === "DSW" /* DSW */) proposal.dswApprovalStatus = "RETURNED";
+      if (approvalLevel === "VC" /* VC */) proposal.vcApprovalStatus = "RETURNED";
+    }
+    proposal.currentApprovalStage = newStatus;
     if (decision === "PUBLISHED") proposal.publishedAt = now;
     await proposal.save();
   }
@@ -2253,6 +2344,48 @@ async function ensureOrgHierarchySynced() {
         await u.save();
       }
     }
+    const ensureSpecialUser = async (email, name, roles, employeeId, designation, department) => {
+      const existing = await User.findOne({ email });
+      if (!existing) {
+        await User.create({
+          name,
+          email,
+          password: defaultPassword,
+          roles,
+          employeeId,
+          designation,
+          department,
+          emailVerified: true,
+          mustChangePassword: false,
+          accountActivated: true,
+          isActive: true
+        });
+      }
+    };
+    await ensureSpecialUser(
+      "admin.office@ctuniversity.in",
+      "Mr. Vikramjit Singh (Administrative Office)",
+      ["ADMIN_OFFICE" /* ADMIN_OFFICE */],
+      "CTU-ADM-0001",
+      "Senior Administrative Officer",
+      "Administrative Office"
+    );
+    await ensureSpecialUser(
+      "vc@ctuniversity.in",
+      "Prof. (Dr.) Manbir Singh (Vice Chancellor)",
+      ["VICE_CHANCELLOR" /* VICE_CHANCELLOR */, "SUPER_ADMIN" /* SUPER_ADMIN */],
+      "CTU-VC-0001",
+      "Vice Chancellor",
+      "Vice Chancellor Office"
+    );
+    await ensureSpecialUser(
+      "tech.admin@ctuniversity.in",
+      "Er. Karanveer Singh (Tech System Admin)",
+      ["TECH_ADMIN" /* TECH_ADMIN */],
+      "CTU-TECH-0001",
+      "Technical System Administrator",
+      "IT & Systems"
+    );
     await Competition.updateMany(
       {
         status: { $in: ["SUBMITTED" /* SUBMITTED */, "UNDER_REVIEW" /* UNDER_REVIEW */, "RESUBMITTED" /* RESUBMITTED */] },
@@ -2273,62 +2406,174 @@ async function ensureOrgHierarchySynced() {
 
 // src/routes/authRoutes.ts
 init_User();
-init_School();
 import { Router } from "express";
 import jwt2 from "jsonwebtoken";
 
 // src/middleware/auth.ts
 import jwt from "jsonwebtoken";
 init_User();
+async function verifyUserToken(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return { ok: false, status: 401, message: "Authentication required. No token provided." };
+  }
+  const token = authHeader.split(" ")[1];
+  const decoded = jwt.verify(token, ENV.JWT_SECRET);
+  const user = await User.findById(decoded.id).select("-password");
+  if (!user || !user.isActive) {
+    return { ok: false, status: 401, message: "User account is inactive or not found." };
+  }
+  if (user.passwordChangedAt && decoded.iat) {
+    const changedAtSec = Math.floor(user.passwordChangedAt.getTime() / 1e3);
+    if (decoded.iat < changedAtSec) {
+      return {
+        ok: false,
+        status: 401,
+        message: "Session invalidated after password change. Please sign in again."
+      };
+    }
+  }
+  return { ok: true, user };
+}
 var authenticate = async (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      res.status(401).json({ success: false, message: "Authentication required. No token provided." });
+    const result = await verifyUserToken(req);
+    if (!result.ok || !result.user) {
+      res.status(result.status || 401).json({ success: false, message: result.message });
       return;
     }
-    const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token, ENV.JWT_SECRET);
-    const user = await User.findById(decoded.id).select("-password");
-    if (!user || !user.isActive) {
-      res.status(401).json({ success: false, message: "User account is inactive or not found." });
+    const user = result.user;
+    if (!user.emailVerified || !user.accountActivated) {
+      res.status(403).json({
+        success: false,
+        code: "EMAIL_VERIFICATION_REQUIRED",
+        message: "Email verification is required before accessing this resource."
+      });
+      return;
+    }
+    if (user.mustChangePassword) {
+      res.status(403).json({
+        success: false,
+        code: "PASSWORD_CHANGE_REQUIRED",
+        message: "Mandatory first-login password change is required before accessing the dashboard."
+      });
       return;
     }
     req.user = user;
     req.userId = user._id.toString();
     req.userRoles = user.roles;
     next();
-  } catch (error) {
+  } catch {
+    res.status(401).json({ success: false, message: "Invalid or expired authentication token." });
+  }
+};
+var authenticateAllowOnboarding = async (req, res, next) => {
+  try {
+    const result = await verifyUserToken(req);
+    if (!result.ok || !result.user) {
+      res.status(result.status || 401).json({ success: false, message: result.message });
+      return;
+    }
+    req.user = result.user;
+    req.userId = result.user._id.toString();
+    req.userRoles = result.user.roles;
+    next();
+  } catch {
     res.status(401).json({ success: false, message: "Invalid or expired authentication token." });
   }
 };
 var authenticateOptional = async (req, _res, next) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.split(" ")[1];
-      const decoded = jwt.verify(token, ENV.JWT_SECRET);
-      const user = await User.findById(decoded.id).select("-password");
-      if (user && user.isActive) {
-        req.user = user;
-        req.userId = user._id.toString();
-        req.userRoles = user.roles;
-      }
+    const result = await verifyUserToken(req);
+    if (result.ok && result.user && result.user.emailVerified && !result.user.mustChangePassword) {
+      req.user = result.user;
+      req.userId = result.user._id.toString();
+      req.userRoles = result.user.roles;
     }
   } catch {
   }
   next();
 };
 
+// src/middleware/rateLimit.ts
+import mongoose21 from "mongoose";
+
+// src/models/RateLimitBucket.ts
+import mongoose20, { Schema as Schema19 } from "mongoose";
+var RateLimitBucketSchema = new Schema19({
+  key: { type: String, required: true, unique: true, index: true },
+  count: { type: Number, required: true, default: 1 },
+  expiresAt: { type: Date, required: true, index: { expires: 0 } }
+});
+var RateLimitBucket = mongoose20.model("RateLimitBucket", RateLimitBucketSchema);
+
+// src/middleware/rateLimit.ts
+var memoryStores = /* @__PURE__ */ new Map();
+function createRateLimiter(options) {
+  if (!memoryStores.has(options.name)) {
+    memoryStores.set(options.name, /* @__PURE__ */ new Map());
+  }
+  const memoryMap = memoryStores.get(options.name);
+  return async (req, res, next) => {
+    if (process.env.NODE_ENV === "test" && req.headers["x-test-bypass-ratelimit"] === "true") {
+      next();
+      return;
+    }
+    const identity = (req.body?.identifier || req.body?.employeeId || req.body?.email || "").toString().toLowerCase().trim();
+    const bucketKey = `${options.name}:${req.ip || "unknown"}:${identity}`;
+    const now = Date.now();
+    if (mongoose21.connection.readyState === 1) {
+      try {
+        const existing = await RateLimitBucket.findOne({ key: bucketKey });
+        if (!existing || existing.expiresAt.getTime() <= now) {
+          await RateLimitBucket.findOneAndUpdate(
+            { key: bucketKey },
+            { $set: { count: 1, expiresAt: new Date(now + options.windowMs) } },
+            { upsert: true, new: true }
+          );
+          next();
+          return;
+        }
+        if (existing.count >= options.maxRequests) {
+          res.status(429).json({
+            success: false,
+            message: options.message || "Too many requests. Please wait and try again later."
+          });
+          return;
+        }
+        await RateLimitBucket.updateOne({ _id: existing._id }, { $inc: { count: 1 } });
+        next();
+        return;
+      } catch {
+      }
+    }
+    const mem = memoryMap.get(bucketKey);
+    if (!mem || mem.resetAt <= now) {
+      memoryMap.set(bucketKey, { count: 1, resetAt: now + options.windowMs });
+      next();
+      return;
+    }
+    if (mem.count >= options.maxRequests) {
+      res.status(429).json({
+        success: false,
+        message: options.message || "Too many requests. Please wait and try again later."
+      });
+      return;
+    }
+    mem.count += 1;
+    next();
+  };
+}
+
 // src/routes/authRoutes.ts
 init_enums();
 
 // src/services/auditService.ts
-import mongoose20 from "mongoose";
+import mongoose22 from "mongoose";
 var logAudit = async (options) => {
   try {
     await AuditLog.create({
-      user: options.user ? new mongoose20.Types.ObjectId(options.user) : void 0,
+      user: options.user ? new mongoose22.Types.ObjectId(options.user) : void 0,
       userName: options.userName,
       role: options.role,
       action: options.action,
@@ -2345,8 +2590,496 @@ var logAudit = async (options) => {
   }
 };
 
+// src/services/otpService.ts
+import crypto from "crypto";
+
+// src/models/OtpVerification.ts
+import mongoose23, { Schema as Schema20 } from "mongoose";
+var OtpVerificationSchema = new Schema20(
+  {
+    userId: { type: Schema20.Types.ObjectId, ref: "User", required: true, index: true },
+    purpose: {
+      type: String,
+      enum: ["ACCOUNT_ACTIVATION", "LOGIN_VERIFICATION", "PASSWORD_RESET"],
+      required: true,
+      index: true
+    },
+    otpHash: { type: String, required: true },
+    expiresAt: { type: Date, required: true, index: true },
+    attempts: { type: Number, default: 0 },
+    resendCount: { type: Number, default: 0 },
+    lastSentAt: { type: Date, required: true, default: Date.now },
+    verifiedAt: { type: Date },
+    invalidated: { type: Boolean, default: false, index: true }
+  },
+  { timestamps: true }
+);
+OtpVerificationSchema.index({ userId: 1, purpose: 1, invalidated: 1 });
+var OtpVerification = mongoose23.model("OtpVerification", OtpVerificationSchema);
+
+// src/services/emailService.ts
+import nodemailer from "nodemailer";
+
+// src/models/EmailLog.ts
+import mongoose24, { Schema as Schema21 } from "mongoose";
+var EmailLogSchema = new Schema21(
+  {
+    recipientEmail: { type: String, required: true, lowercase: true, trim: true, index: true },
+    recipientUser: { type: Schema21.Types.ObjectId, ref: "User", index: true },
+    subject: { type: String, required: true },
+    emailType: { type: String, required: true, index: true },
+    status: {
+      type: String,
+      enum: ["SENT", "FAILED", "PENDING_RETRY", "TEST_MODE"],
+      default: "PENDING_RETRY",
+      index: true
+    },
+    attempts: { type: Number, default: 1 },
+    lastError: { type: String },
+    htmlBody: { type: String },
+    textBody: { type: String },
+    payloadMeta: { type: Schema21.Types.Mixed },
+    sentAt: { type: Date }
+  },
+  { timestamps: true }
+);
+var EmailLog = mongoose24.model("EmailLog", EmailLogSchema);
+
+// src/services/emailService.ts
+async function getSmtpConfig() {
+  let dbConfig = null;
+  try {
+    const setting = await SystemSetting.findOne({ key: "SMTP_CONFIG" }).lean();
+    if (setting?.value) dbConfig = setting.value;
+  } catch {
+  }
+  const host = (dbConfig?.host || ENV.SMTP_HOST || "smtp.gmail.com").trim();
+  const port = Number(dbConfig?.port || ENV.SMTP_PORT || 587);
+  const secure = port === 465 ? true : typeof dbConfig?.secure === "boolean" ? dbConfig.secure : ENV.SMTP_SECURE;
+  const user = (dbConfig?.user || ENV.SMTP_USER || "").trim();
+  const rawPass = (dbConfig?.password || ENV.SMTP_PASSWORD || "").trim();
+  const password = host.includes("gmail.com") ? rawPass.replace(/\s+/g, "") : rawPass;
+  const from = (dbConfig?.from || ENV.EMAIL_FROM || user || "noreply@ctuniversity.in").trim();
+  const testMode = typeof dbConfig?.testMode === "boolean" ? dbConfig.testMode : ENV.SMTP_TEST_MODE || !user || !password;
+  return { host, port, secure, user, password, from, testMode };
+}
+function formatSafeSmtpError(err) {
+  const code = err?.code || "";
+  const responseCode = err?.responseCode || "";
+  const msg = String(err?.message || "SMTP connection/delivery failed");
+  if (code === "EAUTH" || responseCode === 535 || msg.includes("535") || msg.includes("BadCredentials")) {
+    return "SMTP authentication failed (535 5.7.8 BadCredentials). Ensure SMTP_USER is valid and SMTP_PASSWORD is a 16-character Google App Password (with 2-Step Verification enabled), not your regular Gmail password.";
+  }
+  if (code === "ECONNECTION" || code === "ETIMEDOUT" || code === "ESOCKET") {
+    return `Unable to reach SMTP server (${code}). Check host/port and outbound network access.`;
+  }
+  return msg;
+}
+async function createVerifiedTransporter(cfg) {
+  const transporter = nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    requireTLS: !cfg.secure,
+    auth: {
+      user: cfg.user,
+      pass: cfg.password
+    },
+    tls: {
+      minVersion: "TLSv1.2"
+    }
+  });
+  await transporter.verify();
+  return transporter;
+}
+async function testSmtpConnection() {
+  const cfg = await getSmtpConfig();
+  const [local, domain] = cfg.user.split("@");
+  const userMasked = cfg.user ? `${(local || "").slice(0, 2)}***@${domain || "***"}` : "(not set)";
+  if (cfg.testMode) {
+    return {
+      ok: true,
+      testMode: true,
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      userMasked,
+      hasPassword: Boolean(cfg.password),
+      message: "SMTP is currently running in local test mode (no external SMTP handshake performed)."
+    };
+  }
+  try {
+    await createVerifiedTransporter(cfg);
+    return {
+      ok: true,
+      testMode: false,
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      userMasked,
+      hasPassword: Boolean(cfg.password),
+      message: `SMTP connection and authentication verified successfully (${cfg.host}:${cfg.port}, STARTTLS=${!cfg.secure}).`
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      testMode: false,
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      userMasked,
+      hasPassword: Boolean(cfg.password),
+      message: formatSafeSmtpError(err)
+    };
+  }
+}
+function wrapUniversityTemplate(title, bodyHtml) {
+  return `
+  <!DOCTYPE html>
+  <html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${title}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f1f5f9;font-family:'Segoe UI',Arial,sans-serif;color:#1e293b;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="padding:28px 12px;">
+      <tr>
+        <td align="center">
+          <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 20px rgba(15,23,42,0.06);">
+            <tr>
+              <td style="background:linear-gradient(135deg,#1e3a8a,#2563eb);padding:24px 28px;color:#ffffff;">
+                <p style="margin:0;font-size:11px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.85;font-weight:700;">CT University \u2022 Ludhiana, Punjab</p>
+                <h1 style="margin:6px 0 0;font-size:20px;font-weight:700;">CTU Proposal &amp; Competition Hub</h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px;">
+                ${bodyHtml}
+              </td>
+            </tr>
+            <tr>
+              <td style="background:#f8fafc;padding:18px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
+                <p style="margin:0;">This is an automated message from CT University Proposal &amp; Competition Management System.</p>
+                <p style="margin:4px 0 0;">Please do not reply directly to this email.</p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+  </html>`;
+}
+async function deliverEmail(params) {
+  const cfg = await getSmtpConfig();
+  const log = await EmailLog.create({
+    recipientEmail: params.to.toLowerCase().trim(),
+    recipientUser: params.recipientUser,
+    subject: params.subject,
+    emailType: params.emailType,
+    status: cfg.testMode ? "TEST_MODE" : "PENDING_RETRY",
+    attempts: 1,
+    htmlBody: params.html,
+    textBody: params.text,
+    payloadMeta: params.payloadMeta
+  });
+  if (cfg.testMode) {
+    if (ENV.NODE_ENV !== "production") {
+      console.log(`\u{1F4E7} [SMTP TEST MODE] To: ${params.to} | Subject: ${params.subject}`);
+    }
+    log.status = "TEST_MODE";
+    log.sentAt = /* @__PURE__ */ new Date();
+    await log.save();
+    return { delivered: true, testMode: true, logId: log._id.toString() };
+  }
+  try {
+    const transporter = await createVerifiedTransporter(cfg);
+    await transporter.sendMail({
+      from: `"CT University Hub" <${cfg.from}>`,
+      to: params.to,
+      subject: params.subject,
+      text: params.text,
+      html: params.html
+    });
+    log.status = "SENT";
+    log.sentAt = /* @__PURE__ */ new Date();
+    log.lastError = void 0;
+    await log.save();
+    return { delivered: true, testMode: false, logId: log._id.toString() };
+  } catch (err) {
+    const safeError = formatSafeSmtpError(err);
+    log.status = "FAILED";
+    log.lastError = safeError;
+    await log.save();
+    console.error(`\u274C [SMTP ERROR] Type=${params.emailType} | Error=${safeError}`);
+    return { delivered: false, testMode: false, logId: log._id.toString(), error: safeError };
+  }
+}
+async function retryEmailLog(logId) {
+  const log = await EmailLog.findById(logId);
+  if (!log) {
+    return { success: false, log: null, message: "Email log record not found." };
+  }
+  const cfg = await getSmtpConfig();
+  log.attempts += 1;
+  if (cfg.testMode) {
+    log.status = "TEST_MODE";
+    log.sentAt = /* @__PURE__ */ new Date();
+    log.lastError = void 0;
+    await log.save();
+    return { success: true, log, message: "Email marked delivered in SMTP test mode." };
+  }
+  try {
+    const transporter = await createVerifiedTransporter(cfg);
+    await transporter.sendMail({
+      from: `"CT University Hub" <${cfg.from}>`,
+      to: log.recipientEmail,
+      subject: log.subject,
+      text: log.textBody || log.subject,
+      html: log.htmlBody || `<p>${log.subject}</p>`
+    });
+    log.status = "SENT";
+    log.sentAt = /* @__PURE__ */ new Date();
+    log.lastError = void 0;
+    await log.save();
+    return { success: true, log, message: "Email retried and delivered successfully." };
+  } catch (err) {
+    const safeError = formatSafeSmtpError(err);
+    log.status = "FAILED";
+    log.lastError = safeError;
+    await log.save();
+    return { success: false, log, message: `Retry failed: ${safeError}` };
+  }
+}
+async function sendVerificationOtpEmail(params) {
+  const exp = params.expiryMinutes ?? 10;
+  const subject = "CT University \u2013 Email Verification";
+  const html = wrapUniversityTemplate(
+    subject,
+    `
+    <p style="margin:0 0 12px;font-size:15px;">Dear <strong>${params.employeeName}</strong>,</p>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
+      Please use the one-time verification code below to verify your official CT University email address and continue activating your account.
+    </p>
+    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:18px;text-align:center;margin:20px 0;">
+      <p style="margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#1d4ed8;">Your 6-Digit Verification OTP</p>
+      <p style="margin:0;font-size:32px;font-weight:800;letter-spacing:8px;color:#1e3a8a;font-family:monospace;">${params.otp}</p>
+      <p style="margin:8px 0 0;font-size:12px;color:#475569;">Valid for <strong>${exp} minutes</strong></p>
+    </div>
+    <div style="background:#fef2f2;border-left:4px solid #dc2626;padding:12px 14px;border-radius:6px;margin-top:16px;">
+      <p style="margin:0;font-size:12px;color:#991b1b;font-weight:600;">
+        Security Warning: Never share this OTP with anyone\u2014even university staff or IT support. If you did not request this verification, ignore this email.
+      </p>
+    </div>`
+  );
+  const text = `CT University - Email Verification
+Dear ${params.employeeName},
+Your verification OTP is: ${params.otp}
+It expires in ${exp} minutes.
+Security Warning: Do not share this OTP with anyone.`;
+  return deliverEmail({
+    to: params.to,
+    recipientUser: params.userId,
+    subject,
+    emailType: "EMAIL_VERIFICATION_OTP",
+    html,
+    text,
+    payloadMeta: { purpose: "OTP" }
+  });
+}
+async function sendAccountActivatedEmail(params) {
+  const subject = "CT University \u2013 Account Activated";
+  const html = wrapUniversityTemplate(
+    subject,
+    `
+    <p style="margin:0 0 12px;font-size:15px;">Dear <strong>${params.employeeName}</strong>,</p>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
+      Your CT University Proposal &amp; Competition Hub account${params.employeeId ? ` (<strong>${params.employeeId}</strong>)` : ""} has been verified and activated successfully.
+    </p>
+    <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#334155;">
+      If this is your first login, you will be required to set a new strong personal password before accessing your dashboard.
+    </p>
+    <a href="${ENV.CLIENT_URL}/login" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:11px 22px;border-radius:10px;">
+      Sign In to CTU Hub
+    </a>`
+  );
+  const text = `CT University - Account Activated
+Dear ${params.employeeName},
+Your account has been verified and activated. Sign in at ${ENV.CLIENT_URL}/login.`;
+  return deliverEmail({
+    to: params.to,
+    recipientUser: params.userId,
+    subject,
+    emailType: "ACCOUNT_ACTIVATION_CONFIRMATION",
+    html,
+    text
+  });
+}
+async function sendProposalWorkflowEmail(params) {
+  const subject = `CT University \u2013 Proposal ${params.proposalCode}: ${params.currentStatus}`;
+  const portalUrl = `${ENV.CLIENT_URL}/competitions/${params.proposalId}`;
+  const html = wrapUniversityTemplate(
+    subject,
+    `
+    <p style="margin:0 0 12px;font-size:15px;">Dear <strong>${params.recipientName || "University Authority"}</strong>,</p>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
+      A proposal status update requires your attention in the CT University Proposal Management System.
+    </p>
+    <table width="100%" cellpadding="8" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:10px;font-size:13px;background:#f8fafc;">
+      <tr><td style="font-weight:700;color:#475569;width:140px;">Proposal ID</td><td style="color:#0f172a;font-weight:600;">${params.proposalCode}</td></tr>
+      <tr><td style="font-weight:700;color:#475569;">Title</td><td style="color:#0f172a;font-weight:600;">${params.proposalTitle}</td></tr>
+      <tr><td style="font-weight:700;color:#475569;">Current Status</td><td style="color:#1d4ed8;font-weight:700;">${params.currentStatus}</td></tr>
+      <tr><td style="font-weight:700;color:#475569;">Action Required</td><td style="color:#0f172a;">${params.actionRequired}</td></tr>
+      ${params.remarks ? `<tr><td style="font-weight:700;color:#475569;">Remarks</td><td style="color:#334155;">${params.remarks}</td></tr>` : ""}
+    </table>
+    <div style="margin-top:20px;">
+      <a href="${portalUrl}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:11px 22px;border-radius:10px;">
+        Open Proposal in CTU Hub
+      </a>
+    </div>`
+  );
+  const text = `${subject}
+Proposal: ${params.proposalTitle} (${params.proposalCode})
+Status: ${params.currentStatus}
+Action Required: ${params.actionRequired}${params.remarks ? `
+Remarks: ${params.remarks}` : ""}
+Link: ${portalUrl}`;
+  return deliverEmail({
+    to: params.to,
+    recipientUser: params.recipientUser,
+    subject,
+    emailType: params.emailType,
+    html,
+    text,
+    payloadMeta: { proposalId: params.proposalId, proposalCode: params.proposalCode, status: params.currentStatus }
+  });
+}
+
+// src/services/otpService.ts
+var OTP_EXPIRY_MINUTES = 10;
+var MAX_OTP_ATTEMPTS = 5;
+var RESEND_COOLDOWN_SECONDS = 60;
+function maskEmail(email) {
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return "***@***";
+  if (local.length <= 2) return `${local[0] || "*"}***@${domain}`;
+  return `${local.slice(0, 2)}${"*".repeat(Math.min(5, local.length - 2))}@${domain}`;
+}
+function hashOtp(otp, userId) {
+  return crypto.createHmac("sha256", ENV.JWT_SECRET).update(`${userId}:${otp.trim()}`).digest("hex");
+}
+function generateSecureSixDigitOtp() {
+  return crypto.randomInt(1e5, 1e6).toString();
+}
+async function issueEmailOtp(params) {
+  const latest = await OtpVerification.findOne({
+    userId: params.userId,
+    purpose: params.purpose,
+    invalidated: false
+  }).sort({ createdAt: -1 });
+  if (params.enforceCooldown && latest && latest.lastSentAt) {
+    const elapsedSec = Math.floor((Date.now() - latest.lastSentAt.getTime()) / 1e3);
+    if (elapsedSec < RESEND_COOLDOWN_SECONDS) {
+      return {
+        success: false,
+        delivered: false,
+        message: "Please wait before requesting another OTP.",
+        maskedEmail: maskEmail(params.email),
+        cooldownRemainingSeconds: RESEND_COOLDOWN_SECONDS - elapsedSec
+      };
+    }
+  }
+  await OtpVerification.updateMany(
+    { userId: params.userId, purpose: params.purpose, invalidated: false },
+    { $set: { invalidated: true } }
+  );
+  const otp = generateSecureSixDigitOtp();
+  const otpHash = hashOtp(otp, params.userId.toString());
+  const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1e3);
+  await OtpVerification.create({
+    userId: params.userId,
+    purpose: params.purpose,
+    otpHash,
+    expiresAt,
+    attempts: 0,
+    resendCount: latest ? latest.resendCount + 1 : 0,
+    lastSentAt: /* @__PURE__ */ new Date(),
+    invalidated: false
+  });
+  const emailRes = await sendVerificationOtpEmail({
+    to: params.email,
+    userId: params.userId,
+    employeeName: params.employeeName,
+    otp,
+    expiryMinutes: OTP_EXPIRY_MINUTES
+  });
+  const isDevTest = ENV.NODE_ENV !== "production" && emailRes.testMode;
+  if (isDevTest) {
+    console.log(`\u{1F510} [DEV OTP] ${params.email} (${params.purpose}): ${otp}`);
+  }
+  return {
+    success: true,
+    delivered: emailRes.delivered,
+    message: emailRes.delivered ? `Verification OTP sent to ${maskEmail(params.email)}.` : `OTP generated, but email delivery failed (${emailRes.error || "SMTP error"}).`,
+    maskedEmail: maskEmail(params.email),
+    ...isDevTest ? { devOtp: otp } : {}
+  };
+}
+async function verifyEmailOtp(params) {
+  const record = await OtpVerification.findOne({
+    userId: params.userId,
+    purpose: params.purpose,
+    invalidated: false
+  }).sort({ createdAt: -1 });
+  if (!record || record.verifiedAt) {
+    return { success: false, message: "Invalid OTP." };
+  }
+  if (record.expiresAt.getTime() < Date.now()) {
+    record.invalidated = true;
+    await record.save();
+    return { success: false, message: "OTP expired." };
+  }
+  if (record.attempts >= MAX_OTP_ATTEMPTS) {
+    record.invalidated = true;
+    await record.save();
+    return { success: false, message: "Too many attempts." };
+  }
+  const expectedHash = hashOtp(params.otp, params.userId.toString());
+  const isMatch = crypto.timingSafeEqual(
+    Buffer.from(expectedHash, "hex"),
+    Buffer.from(record.otpHash, "hex")
+  );
+  if (!isMatch) {
+    record.attempts += 1;
+    if (record.attempts >= MAX_OTP_ATTEMPTS) {
+      record.invalidated = true;
+      await record.save();
+      return { success: false, message: "Too many attempts." };
+    }
+    await record.save();
+    return { success: false, message: "Invalid OTP." };
+  }
+  record.verifiedAt = /* @__PURE__ */ new Date();
+  record.invalidated = true;
+  await record.save();
+  return { success: true, message: "Email verification successful." };
+}
+
 // src/routes/authRoutes.ts
 var router = Router();
+var authRateLimiter = createRateLimiter({
+  name: "auth-login",
+  windowMs: 15 * 60 * 1e3,
+  maxRequests: 25,
+  message: "Too many authentication attempts. Please try again in 15 minutes."
+});
+var otpRateLimiter = createRateLimiter({
+  name: "auth-otp",
+  windowMs: 15 * 60 * 1e3,
+  maxRequests: 20,
+  message: "Too many OTP requests. Please wait before trying again."
+});
 var generateTokens = (user) => {
   const token = jwt2.sign(
     { id: user._id, roles: user.roles, email: user.email },
@@ -2360,25 +3093,123 @@ var generateTokens = (user) => {
   );
   return { token, refreshToken };
 };
-router.post("/login", async (req, res) => {
+function sanitizeUserResponse(user) {
+  return {
+    _id: user._id,
+    name: user.name,
+    email: user.email,
+    roles: user.roles,
+    school: user.school,
+    departmentId: user.departmentId,
+    department: user.department,
+    programme: user.programme,
+    semester: user.semester,
+    registrationNumber: user.registrationNumber,
+    employeeId: user.employeeId,
+    designation: user.designation,
+    avatarUrl: user.avatarUrl,
+    emailVerified: Boolean(user.emailVerified),
+    mustChangePassword: Boolean(user.mustChangePassword),
+    accountActivated: Boolean(user.accountActivated),
+    isActive: Boolean(user.isActive)
+  };
+}
+function validatePasswordStrength(password) {
+  if (!password || password.length < 8) {
+    return "Password must be at least 8 characters long.";
+  }
+  if (!/[A-Z]/.test(password)) {
+    return "Password must include at least one uppercase letter.";
+  }
+  if (!/[a-z]/.test(password)) {
+    return "Password must include at least one lowercase letter.";
+  }
+  if (!/[0-9]/.test(password)) {
+    return "Password must include at least one number.";
+  }
+  if (!/[^A-Za-z0-9]/.test(password)) {
+    return "Password must include at least one special character.";
+  }
+  return null;
+}
+router.post("/login", authRateLimiter, async (req, res) => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      res.status(400).json({ success: false, message: "Email and password are required." });
+    const { employeeId, email, identifier, password } = req.body;
+    const rawIdentifier = (identifier || employeeId || email || "").toString().trim();
+    if (!rawIdentifier || !password) {
+      res.status(400).json({ success: false, message: "Employee ID / Email and password are required." });
       return;
     }
-    const user = await User.findOne({ email: email.toLowerCase().trim() }).populate("school").populate("departmentId");
+    const query = rawIdentifier.includes("@") ? { email: rawIdentifier.toLowerCase() } : { employeeId: rawIdentifier };
+    const user = await User.findOne(query).populate("school").populate("departmentId");
     if (!user) {
-      res.status(401).json({ success: false, message: "Invalid email or password." });
+      res.status(401).json({ success: false, message: "Invalid credentials." });
+      return;
+    }
+    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
+      res.status(423).json({
+        success: false,
+        message: "Account temporarily locked due to multiple failed login attempts. Please try again later."
+      });
+      return;
+    }
+    if (!user.isActive) {
+      res.status(403).json({
+        success: false,
+        message: "This account has been deactivated. Please contact the Technical System Administrator."
+      });
       return;
     }
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
-      res.status(401).json({ success: false, message: "Invalid email or password." });
+      user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+      if (user.failedLoginAttempts >= 5) {
+        user.lockUntil = new Date(Date.now() + 15 * 60 * 1e3);
+      }
+      await user.save();
+      res.status(401).json({ success: false, message: "Invalid credentials." });
       return;
     }
-    if (!user.isActive) {
-      res.status(403).json({ success: false, message: "This account has been deactivated. Please contact DSW." });
+    if (user.failedLoginAttempts > 0 || user.lockUntil) {
+      user.failedLoginAttempts = 0;
+      user.lockUntil = void 0;
+      await user.save();
+    }
+    if (!user.emailVerified || !user.accountActivated) {
+      const otpResult = await issueEmailOtp({
+        userId: user._id,
+        email: user.email,
+        employeeName: user.name,
+        purpose: "ACCOUNT_ACTIVATION",
+        enforceCooldown: false
+      });
+      const onboardingTokens = generateTokens(user);
+      res.status(200).json({
+        success: true,
+        requiresEmailVerification: true,
+        requiresPasswordChange: Boolean(user.mustChangePassword),
+        maskedEmail: otpResult.maskedEmail,
+        message: "Email verification required. An OTP has been sent to your registered university email.",
+        data: {
+          user: sanitizeUserResponse(user),
+          ...onboardingTokens,
+          ...otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}
+        }
+      });
+      return;
+    }
+    if (user.mustChangePassword) {
+      const onboardingTokens = generateTokens(user);
+      res.status(200).json({
+        success: true,
+        requiresEmailVerification: false,
+        requiresPasswordChange: true,
+        message: "Mandatory first-login password change required before accessing the dashboard.",
+        data: {
+          user: sanitizeUserResponse(user),
+          ...onboardingTokens
+        }
+      });
       return;
     }
     const tokens = generateTokens(user);
@@ -2394,22 +3225,10 @@ router.post("/login", async (req, res) => {
     });
     res.json({
       success: true,
+      requiresEmailVerification: false,
+      requiresPasswordChange: false,
       data: {
-        user: {
-          _id: user._id,
-          name: user.name,
-          email: user.email,
-          roles: user.roles,
-          school: user.school,
-          departmentId: user.departmentId,
-          department: user.department,
-          programme: user.programme,
-          semester: user.semester,
-          registrationNumber: user.registrationNumber,
-          employeeId: user.employeeId,
-          designation: user.designation,
-          avatarUrl: user.avatarUrl
-        },
+        user: sanitizeUserResponse(user),
         ...tokens
       }
     });
@@ -2417,109 +3236,363 @@ router.post("/login", async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 });
-router.post("/register", async (req, res) => {
-  try {
-    const { name, email, password, schoolId, department, programme, semester, registrationNumber, phone } = req.body;
-    if (!name || !email || !password || !schoolId) {
-      res.status(400).json({ success: false, message: "Name, email, password, and school are required." });
-      return;
-    }
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
-    if (existing) {
-      res.status(409).json({ success: false, message: "A user with this email address already exists." });
-      return;
-    }
-    const school = await School.findById(schoolId);
-    if (!school) {
-      res.status(400).json({ success: false, message: "Invalid school selected." });
-      return;
-    }
-    const user = new User({
-      name: name.trim(),
-      email: email.toLowerCase().trim(),
-      password,
-      roles: ["STUDENT" /* STUDENT */],
-      school: school._id,
-      department: department?.trim(),
-      programme: programme?.trim(),
-      semester: semester ? Number(semester) : 1,
-      registrationNumber: registrationNumber?.trim() || `CTU-${Date.now().toString().slice(-6)}`,
-      phone: phone?.trim(),
-      isActive: true
-    });
-    await user.save();
-    const tokens = generateTokens(user);
-    res.status(201).json({
-      success: true,
-      message: "Student account created successfully.",
-      data: {
-        user: {
-          _id: user._id,
-          name: user.name,
-          email: user.email,
-          roles: user.roles,
-          school,
-          department: user.department,
-          programme: user.programme,
-          semester: user.semester,
-          registrationNumber: user.registrationNumber
-        },
-        ...tokens
-      }
-    });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
+router.post("/register", async (_req, res) => {
+  res.status(403).json({
+    success: false,
+    message: "Open public registration is disabled. Only university employees imported by the Technical System Administrator can activate their accounts using their Employee ID."
+  });
 });
-router.get("/me", authenticate, async (req, res) => {
+router.post("/activate/verify-credentials", otpRateLimiter, async (req, res) => {
   try {
-    const user = await User.findById(req.userId).populate("school").populate("departmentId").select("-password");
+    const { employeeId, temporaryPassword } = req.body;
+    if (!employeeId || !temporaryPassword) {
+      res.status(400).json({ success: false, message: "Employee ID and temporary password are required." });
+      return;
+    }
+    const user = await User.findOne({ employeeId: employeeId.toString().trim() });
     if (!user) {
-      res.status(404).json({ success: false, message: "User not found." });
+      res.status(401).json({ success: false, message: "Invalid Employee ID or temporary password." });
       return;
     }
-    res.json({ success: true, data: user });
+    if (!user.isActive) {
+      res.status(403).json({ success: false, message: "Account is deactivated. Contact the Technical System Administrator." });
+      return;
+    }
+    if (user.accountActivated && user.emailVerified && !user.mustChangePassword) {
+      res.status(409).json({
+        success: false,
+        message: "This account is already activated. Please sign in directly."
+      });
+      return;
+    }
+    const isMatch = await user.comparePassword(temporaryPassword);
+    if (!isMatch) {
+      res.status(401).json({ success: false, message: "Invalid Employee ID or temporary password." });
+      return;
+    }
+    const otpResult = await issueEmailOtp({
+      userId: user._id,
+      email: user.email,
+      employeeName: user.name,
+      purpose: "ACCOUNT_ACTIVATION",
+      enforceCooldown: false
+    });
+    if (!otpResult.delivered) {
+      res.status(502).json({
+        success: false,
+        message: otpResult.message
+      });
+      return;
+    }
+    const tokens = generateTokens(user);
+    res.json({
+      success: true,
+      message: otpResult.message,
+      data: {
+        maskedEmail: otpResult.maskedEmail,
+        user: sanitizeUserResponse(user),
+        ...tokens,
+        ...otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}
+      }
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 });
-router.post("/switch-demo-role", async (req, res) => {
+router.post(
+  "/activate/resend-otp",
+  otpRateLimiter,
+  authenticateAllowOnboarding,
+  async (req, res) => {
+    try {
+      const user = req.user;
+      if (user.emailVerified && user.accountActivated) {
+        res.status(400).json({ success: false, message: "Email is already verified." });
+        return;
+      }
+      const otpResult = await issueEmailOtp({
+        userId: user._id,
+        email: user.email,
+        employeeName: user.name,
+        purpose: "ACCOUNT_ACTIVATION",
+        enforceCooldown: true
+      });
+      if (!otpResult.success) {
+        res.status(429).json({
+          success: false,
+          message: otpResult.message,
+          cooldownRemainingSeconds: otpResult.cooldownRemainingSeconds
+        });
+        return;
+      }
+      res.json({
+        success: true,
+        message: otpResult.message,
+        data: {
+          maskedEmail: otpResult.maskedEmail,
+          ...otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}
+        }
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+);
+router.post(
+  "/activate/verify-otp",
+  otpRateLimiter,
+  authenticateAllowOnboarding,
+  async (req, res) => {
+    try {
+      const { otp } = req.body;
+      if (!otp || typeof otp !== "string") {
+        res.status(400).json({ success: false, message: "Please provide the 6-digit OTP." });
+        return;
+      }
+      const user = await User.findById(req.user._id);
+      if (!user) {
+        res.status(404).json({ success: false, message: "User not found." });
+        return;
+      }
+      const verification = await verifyEmailOtp({
+        userId: user._id,
+        purpose: "ACCOUNT_ACTIVATION",
+        otp: otp.trim()
+      });
+      if (!verification.success) {
+        res.status(400).json({ success: false, message: verification.message });
+        return;
+      }
+      user.emailVerified = true;
+      user.accountActivated = true;
+      await user.save();
+      await sendAccountActivatedEmail({
+        to: user.email,
+        userId: user._id,
+        employeeName: user.name,
+        employeeId: user.employeeId
+      });
+      await logAudit({
+        user: user._id,
+        userName: user.name,
+        role: user.roles[0],
+        action: "EMAIL_VERIFIED_AND_ACTIVATED",
+        resourceType: "USER",
+        resourceId: user._id.toString(),
+        remarks: `Verified email ${maskEmail(user.email)}`,
+        ipAddress: req.ip
+      });
+      const tokens = generateTokens(user);
+      res.json({
+        success: true,
+        message: "Email verification successful.",
+        requiresPasswordChange: Boolean(user.mustChangePassword),
+        data: {
+          user: sanitizeUserResponse(user),
+          ...tokens
+        }
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+);
+router.post(
+  "/change-password",
+  authRateLimiter,
+  authenticateAllowOnboarding,
+  async (req, res) => {
+    try {
+      const { currentPassword, newPassword, confirmPassword } = req.body;
+      if (!currentPassword || !newPassword || !confirmPassword) {
+        res.status(400).json({
+          success: false,
+          message: "Current password, new password, and confirmation are required."
+        });
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        res.status(400).json({ success: false, message: "New password and confirmation do not match." });
+        return;
+      }
+      const strengthError = validatePasswordStrength(newPassword);
+      if (strengthError) {
+        res.status(400).json({ success: false, message: strengthError });
+        return;
+      }
+      const user = await User.findById(req.user._id).populate("school").populate("departmentId");
+      if (!user) {
+        res.status(404).json({ success: false, message: "User not found." });
+        return;
+      }
+      if (!user.emailVerified || !user.accountActivated) {
+        res.status(403).json({
+          success: false,
+          message: "Please complete email verification before changing your password."
+        });
+        return;
+      }
+      const isCurrentValid = await user.comparePassword(currentPassword);
+      if (!isCurrentValid) {
+        res.status(401).json({ success: false, message: "Current temporary password is incorrect." });
+        return;
+      }
+      const isSameAsOld = await user.comparePassword(newPassword);
+      if (isSameAsOld) {
+        res.status(400).json({
+          success: false,
+          message: "New password must be different from your current temporary password."
+        });
+        return;
+      }
+      user.password = newPassword;
+      user.mustChangePassword = false;
+      user.passwordChangedAt = /* @__PURE__ */ new Date();
+      await user.save();
+      await logAudit({
+        user: user._id,
+        userName: user.name,
+        role: user.roles[0],
+        action: "PASSWORD_CHANGED",
+        resourceType: "USER",
+        resourceId: user._id.toString(),
+        remarks: "User completed password update and invalidated prior tokens",
+        ipAddress: req.ip
+      });
+      const freshTokens = generateTokens(user);
+      res.json({
+        success: true,
+        message: "Password updated successfully.",
+        data: {
+          user: sanitizeUserResponse(user),
+          ...freshTokens
+        }
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+);
+router.post("/forgot-password/request", otpRateLimiter, async (req, res) => {
+  try {
+    const { employeeId, email, identifier } = req.body;
+    const raw = (identifier || employeeId || email || "").toString().trim();
+    if (!raw) {
+      res.status(400).json({ success: false, message: "Employee ID or Official Email is required." });
+      return;
+    }
+    const query = raw.includes("@") ? { email: raw.toLowerCase() } : { employeeId: raw };
+    const user = await User.findOne(query);
+    if (!user || !user.isActive) {
+      res.json({
+        success: true,
+        message: "If a matching active university account exists, a password reset OTP has been sent to its registered email."
+      });
+      return;
+    }
+    const otpResult = await issueEmailOtp({
+      userId: user._id,
+      email: user.email,
+      employeeName: user.name,
+      purpose: "PASSWORD_RESET",
+      enforceCooldown: true
+    });
+    if (!otpResult.success) {
+      res.status(429).json({ success: false, message: otpResult.message });
+      return;
+    }
+    res.json({
+      success: true,
+      message: "If a matching active university account exists, a password reset OTP has been sent to its registered email.",
+      data: {
+        maskedEmail: otpResult.maskedEmail,
+        ...otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router.post("/forgot-password/reset", otpRateLimiter, async (req, res) => {
+  try {
+    const { identifier, employeeId, email, otp, newPassword, confirmPassword } = req.body;
+    const raw = (identifier || employeeId || email || "").toString().trim();
+    if (!raw || !otp || !newPassword || !confirmPassword) {
+      res.status(400).json({ success: false, message: "All fields are required." });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ success: false, message: "Passwords do not match." });
+      return;
+    }
+    const strengthError = validatePasswordStrength(newPassword);
+    if (strengthError) {
+      res.status(400).json({ success: false, message: strengthError });
+      return;
+    }
+    const query = raw.includes("@") ? { email: raw.toLowerCase() } : { employeeId: raw };
+    const user = await User.findOne(query);
+    if (!user || !user.isActive) {
+      res.status(400).json({ success: false, message: "Invalid OTP." });
+      return;
+    }
+    const verification = await verifyEmailOtp({
+      userId: user._id,
+      purpose: "PASSWORD_RESET",
+      otp: otp.toString().trim()
+    });
+    if (!verification.success) {
+      res.status(400).json({ success: false, message: verification.message });
+      return;
+    }
+    user.password = newPassword;
+    user.mustChangePassword = false;
+    user.emailVerified = true;
+    user.accountActivated = true;
+    user.passwordChangedAt = /* @__PURE__ */ new Date();
+    await user.save();
+    await logAudit({
+      user: user._id,
+      userName: user.name,
+      role: user.roles[0],
+      action: "PASSWORD_RESET_COMPLETED",
+      resourceType: "USER",
+      resourceId: user._id.toString(),
+      ipAddress: req.ip
+    });
+    res.json({ success: true, message: "Password reset successful. You may now sign in with your new password." });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router.post("/demo-switch", async (req, res) => {
   try {
     const { role } = req.body;
     if (!role || !Object.values(UserRole).includes(role)) {
-      res.status(400).json({ success: false, message: "Valid role is required." });
+      res.status(400).json({ success: false, message: "Invalid role specified." });
       return;
     }
-    let user = await User.findOne({ "roles.0": role, isActive: true }).populate("school").populate("departmentId");
+    const user = await User.findOne({ roles: role, isActive: true, emailVerified: true, mustChangePassword: false }).populate("school").populate("departmentId");
     if (!user) {
-      user = await User.findOne({ roles: role, isActive: true }).populate("school").populate("departmentId");
-    }
-    if (!user) {
-      res.status(404).json({ success: false, message: `No demo user found for role: ${role}` });
+      res.status(404).json({ success: false, message: `No active user found for role ${role}.` });
       return;
     }
     const tokens = generateTokens(user);
     res.json({
       success: true,
       data: {
-        user: {
-          _id: user._id,
-          name: user.name,
-          email: user.email,
-          roles: user.roles,
-          school: user.school,
-          departmentId: user.departmentId,
-          department: user.department,
-          programme: user.programme,
-          semester: user.semester,
-          registrationNumber: user.registrationNumber,
-          employeeId: user.employeeId,
-          designation: user.designation,
-          avatarUrl: user.avatarUrl
-        },
+        user: sanitizeUserResponse(user),
         ...tokens
       }
     });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router.get("/me", authenticateAllowOnboarding, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).select("-password").populate("school").populate("departmentId");
+    res.json({ success: true, data: user ? sanitizeUserResponse(user) : null });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -2703,11 +3776,11 @@ import { Router as Router4 } from "express";
 init_enums();
 
 // src/services/notificationService.ts
-import mongoose21 from "mongoose";
+import mongoose25 from "mongoose";
 var sendNotification = async (options) => {
   try {
     await Notification.create({
-      recipient: new mongoose21.Types.ObjectId(options.recipient),
+      recipient: new mongoose25.Types.ObjectId(options.recipient),
       title: options.title,
       message: options.message,
       type: options.type || "INFO",
@@ -2726,7 +3799,7 @@ var broadcastToUsers = async (recipientIds, title, message, type = "INFO", actio
     );
     if (uniqueIds.length === 0) return;
     const docs = uniqueIds.map((id) => ({
-      recipient: new mongoose21.Types.ObjectId(id),
+      recipient: new mongoose25.Types.ObjectId(id),
       title,
       message,
       type,
@@ -2995,6 +4068,7 @@ var coordinatorRoutes_default = router4;
 // src/routes/competitionRoutes.ts
 import { Router as Router5 } from "express";
 init_Department();
+init_User();
 init_enums();
 var router5 = Router5();
 var cleanParam = (val) => {
@@ -3010,11 +4084,15 @@ var sanitizeForStudentOrPublic = (compDoc) => {
   const percentageFilled = obj.maxRegistrations > 0 ? Math.min(100, Math.round((obj.currentRegistrationsCount || 0) / obj.maxRegistrations * 100)) : 0;
   delete obj.approvalAuditTrail;
   delete obj.hodRemarks;
+  delete obj.adminOfficeRemarks;
   delete obj.hosRemarks;
   delete obj.dswRemarks;
+  delete obj.vcRemarks;
   delete obj.hodApproval;
+  delete obj.adminOfficeApproval;
   delete obj.hosApproval;
   delete obj.dswApproval;
+  delete obj.vcApproval;
   delete obj.rejectionReason;
   delete obj.revisionNotes;
   delete obj.submissionRemarks;
@@ -3027,7 +4105,26 @@ var sanitizeForStudentOrPublic = (compDoc) => {
     percentageFilled
   };
 };
-var notifyTargetLevelApprovers = async (level, competition, title, message) => {
+var notifyTargetLevelApprovers = async (level, competition, title, message, remarks) => {
+  const proposalCode = competition.proposalCode || competition.code;
+  const dispatchWorkflowEmailsToUsers = async (users, actionRequired, emailType) => {
+    for (const u of users) {
+      if (!u.email) continue;
+      sendProposalWorkflowEmail({
+        to: u.email,
+        recipientUser: u._id,
+        recipientName: u.name,
+        proposalId: competition._id.toString(),
+        proposalCode,
+        proposalTitle: competition.title,
+        currentStatus: competition.status,
+        actionRequired,
+        remarks,
+        emailType
+      }).catch(() => {
+      });
+    }
+  };
   if (level === "HOD" /* HOD */) {
     await notifyDepartmentHods(
       competition.organizingDepartment,
@@ -3037,6 +4134,20 @@ var notifyTargetLevelApprovers = async (level, competition, title, message) => {
       "/hod/dashboard",
       "INFO"
     );
+    const hodQuery = { roles: "HOD" /* HOD */, isActive: true };
+    if (competition.organizingDepartment) hodQuery.departmentId = competition.organizingDepartment;
+    const hods = await User.find(hodQuery).select("_id email name").lean();
+    await dispatchWorkflowEmailsToUsers(hods, "HOD Department-Level Review Required", "PROPOSAL_HOD_NOTIFICATION");
+  } else if (level === "ADMIN_OFFICE" /* ADMIN_OFFICE */) {
+    await broadcastToRoles(
+      ["ADMIN_OFFICE" /* ADMIN_OFFICE */],
+      title,
+      message,
+      "/admin-office/dashboard",
+      "INFO"
+    );
+    const adminOfficeUsers = await User.find({ roles: "ADMIN_OFFICE" /* ADMIN_OFFICE */, isActive: true }).select("_id email name").lean();
+    await dispatchWorkflowEmailsToUsers(adminOfficeUsers, "Administrative Office Scrutiny Required", "PROPOSAL_ADMIN_OFFICE_NOTIFICATION");
   } else if (level === "HOS" /* HOS */) {
     await notifySchoolHos(
       competition.organizingSchool,
@@ -3047,12 +4158,24 @@ var notifyTargetLevelApprovers = async (level, competition, title, message) => {
     );
   } else if (level === "DSW" /* DSW */) {
     await broadcastToRoles(
-      ["DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */],
+      ["DSW_ADMIN" /* DSW_ADMIN */],
       title,
       message,
       "/dsw/approval-queue",
       "INFO"
     );
+    const dswUsers = await User.find({ roles: "DSW_ADMIN" /* DSW_ADMIN */, isActive: true }).select("_id email name").lean();
+    await dispatchWorkflowEmailsToUsers(dswUsers, "DSW Student Welfare Review Required", "PROPOSAL_DSW_NOTIFICATION");
+  } else if (level === "VC" /* VC */) {
+    await broadcastToRoles(
+      ["VICE_CHANCELLOR" /* VICE_CHANCELLOR */, "SUPER_ADMIN" /* SUPER_ADMIN */],
+      title,
+      message,
+      "/vc/dashboard",
+      "INFO"
+    );
+    const vcUsers = await User.find({ roles: { $in: ["VICE_CHANCELLOR" /* VICE_CHANCELLOR */, "SUPER_ADMIN" /* SUPER_ADMIN */] }, isActive: true }).select("_id email name").lean();
+    await dispatchWorkflowEmailsToUsers(vcUsers, "Vice Chancellor Final Approval Required", "PROPOSAL_VC_NOTIFICATION");
   }
 };
 router5.get("/public", async (req, res) => {
@@ -3187,7 +4310,7 @@ router5.get(
 router5.get("/", authenticate, async (req, res) => {
   try {
     const roles = req.userRoles || [];
-    const isStaff = isDswRole(roles) || isHosRole(roles) || isHodRole(roles) || roles.includes("FACULTY" /* FACULTY */) || roles.includes("CULTURAL_COORDINATOR" /* CULTURAL_COORDINATOR */) || roles.includes("COMPETITION_ORGANIZER" /* COMPETITION_ORGANIZER */) || roles.includes("JUDGE" /* JUDGE */);
+    const isStaff = isVcRole(roles) || isDswRole(roles) || isAdminOfficeRole(roles) || isHosRole(roles) || isHodRole(roles) || roles.includes("FACULTY" /* FACULTY */) || roles.includes("CULTURAL_COORDINATOR" /* CULTURAL_COORDINATOR */) || roles.includes("COMPETITION_ORGANIZER" /* COMPETITION_ORGANIZER */) || roles.includes("JUDGE" /* JUDGE */);
     if (!isStaff) {
       res.status(403).json({
         success: false,
@@ -3206,7 +4329,41 @@ router5.get("/", authenticate, async (req, res) => {
     const page = Number(req.query.page) || 1;
     const limit = Number(req.query.limit) || 50;
     const andConditions = [];
-    if (isDswRole(roles)) {
+    if (isVcRole(roles)) {
+      if (schoolId) andConditions.push({ organizingSchool: schoolId });
+      if (departmentId) andConditions.push({ organizingDepartment: departmentId });
+      if (queue === "pending") {
+        andConditions.push({
+          $or: [
+            { currentApprovalLevel: "VC" /* VC */ },
+            { status: "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */ }
+          ]
+        });
+      } else {
+        andConditions.push({
+          $or: [
+            { organizer: req.user._id },
+            { currentApprovalLevel: "VC" /* VC */ },
+            {
+              status: {
+                $in: [
+                  "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */,
+                  "FINAL_APPROVED" /* FINAL_APPROVED */,
+                  "RETURNED_BY_VC" /* RETURNED_BY_VC */,
+                  "REJECTED_BY_VC" /* REJECTED_BY_VC */,
+                  "APPROVED_BY_DSW" /* APPROVED_BY_DSW */,
+                  "PUBLISHED" /* PUBLISHED */,
+                  "REGISTRATION_OPEN" /* REGISTRATION_OPEN */,
+                  "REGISTRATION_CLOSED" /* REGISTRATION_CLOSED */,
+                  "IN_PROGRESS" /* IN_PROGRESS */,
+                  "COMPLETED" /* COMPLETED */
+                ]
+              }
+            }
+          ]
+        });
+      }
+    } else if (isDswRole(roles)) {
       if (schoolId) andConditions.push({ organizingSchool: schoolId });
       if (departmentId) andConditions.push({ organizingDepartment: departmentId });
       if (queue === "pending") {
@@ -3220,6 +4377,41 @@ router5.get("/", authenticate, async (req, res) => {
                   "SUBMITTED" /* SUBMITTED */,
                   "UNDER_REVIEW" /* UNDER_REVIEW */,
                   "RESUBMITTED" /* RESUBMITTED */
+                ]
+              }
+            }
+          ]
+        });
+      }
+    } else if (isAdminOfficeRole(roles)) {
+      if (schoolId) andConditions.push({ organizingSchool: schoolId });
+      if (departmentId) andConditions.push({ organizingDepartment: departmentId });
+      if (queue === "pending") {
+        andConditions.push({
+          $or: [
+            { currentApprovalLevel: "ADMIN_OFFICE" /* ADMIN_OFFICE */ },
+            { status: "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */ }
+          ]
+        });
+      } else {
+        andConditions.push({
+          $or: [
+            { organizer: req.user._id },
+            { currentApprovalLevel: "ADMIN_OFFICE" /* ADMIN_OFFICE */ },
+            { "adminOfficeApproval.approvedBy": { $exists: true } },
+            {
+              status: {
+                $in: [
+                  "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */,
+                  "RETURNED_BY_ADMIN_OFFICE" /* RETURNED_BY_ADMIN_OFFICE */,
+                  "REJECTED_BY_ADMIN_OFFICE" /* REJECTED_BY_ADMIN_OFFICE */,
+                  "PENDING_DSW_APPROVAL" /* PENDING_DSW_APPROVAL */,
+                  "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */,
+                  "FINAL_APPROVED" /* FINAL_APPROVED */,
+                  "PUBLISHED" /* PUBLISHED */,
+                  "REGISTRATION_OPEN" /* REGISTRATION_OPEN */,
+                  "REGISTRATION_CLOSED" /* REGISTRATION_CLOSED */,
+                  "COMPLETED" /* COMPLETED */
                 ]
               }
             }
@@ -3306,13 +4498,13 @@ router5.get("/", authenticate, async (req, res) => {
 });
 router5.get("/:id", authenticateOptional, async (req, res) => {
   try {
-    const competition = await Competition.findById(req.params.id).populate("organizingSchool", "name code description deanName").populate("organizingDepartment", "name code").populate("coOrganizingSchools", "name code").populate("eligibleSchools", "name code").populate("organizer", "name email phone designation roles department").populate("facultyCoordinator", "name email phone designation").populate("centralCoordinator", "name email phone designation").populate("hodApproval.approvedBy", "name email designation").populate("hosApproval.approvedBy", "name email designation").populate("dswApproval.approvedBy", "name email designation").populate("approvalAuditTrail.user", "name email roles designation");
+    const competition = await Competition.findById(req.params.id).populate("organizingSchool", "name code description deanName").populate("organizingDepartment", "name code").populate("coOrganizingSchools", "name code").populate("eligibleSchools", "name code").populate("organizer", "name email phone designation roles department").populate("facultyCoordinator", "name email phone designation").populate("centralCoordinator", "name email phone designation").populate("hodApproval.approvedBy", "name email designation").populate("adminOfficeApproval.approvedBy", "name email designation").populate("hosApproval.approvedBy", "name email designation").populate("dswApproval.approvedBy", "name email designation").populate("vcApproval.approvedBy", "name email designation").populate("approvalAuditTrail.user", "name email roles designation");
     if (!competition) {
       res.status(404).json({ success: false, message: "Competition not found." });
       return;
     }
     const roles = req.userRoles || [];
-    const isStaffViewer = Boolean(req.user) && (isDswRole(roles) || isHosRole(roles) || isHodRole(roles) || competition.organizer?._id?.toString() === req.user._id.toString() || competition.facultyCoordinator?._id?.toString() === req.user._id.toString());
+    const isStaffViewer = Boolean(req.user) && (isVcRole(roles) || isDswRole(roles) || isAdminOfficeRole(roles) || isHosRole(roles) || isHodRole(roles) || competition.organizer?._id?.toString() === req.user._id.toString() || competition.facultyCoordinator?._id?.toString() === req.user._id.toString());
     if (!competition.isPublished && !isStaffViewer) {
       res.status(403).json({
         success: false,
@@ -3341,7 +4533,7 @@ router5.get("/:id", authenticateOptional, async (req, res) => {
 router5.get("/:id/timeline", authenticate, async (req, res) => {
   try {
     const roles = req.userRoles || [];
-    if (!isDswRole(roles) && !isHosRole(roles) && !isHodRole(roles) && !roles.includes("FACULTY" /* FACULTY */) && !roles.includes("CULTURAL_COORDINATOR" /* CULTURAL_COORDINATOR */)) {
+    if (!isVcRole(roles) && !isDswRole(roles) && !isAdminOfficeRole(roles) && !isHosRole(roles) && !isHodRole(roles) && !roles.includes("FACULTY" /* FACULTY */) && !roles.includes("CULTURAL_COORDINATOR" /* CULTURAL_COORDINATOR */)) {
       res.status(403).json({ success: false, message: "Students cannot inspect internal approval history." });
       return;
     }
@@ -3613,7 +4805,11 @@ router5.put("/:id", authenticate, async (req, res) => {
     const editableStatuses = [
       "DRAFT" /* DRAFT */,
       "CHANGES_REQUESTED" /* CHANGES_REQUESTED */,
-      "REVISION_REQUIRED" /* REVISION_REQUIRED */
+      "REVISION_REQUIRED" /* REVISION_REQUIRED */,
+      "RETURNED_BY_HOD" /* RETURNED_BY_HOD */,
+      "RETURNED_BY_ADMIN_OFFICE" /* RETURNED_BY_ADMIN_OFFICE */,
+      "RETURNED_BY_DSW" /* RETURNED_BY_DSW */,
+      "RETURNED_BY_VC" /* RETURNED_BY_VC */
     ];
     if (!isDSW && !editableStatuses.includes(competition.status)) {
       res.status(400).json({
@@ -3685,15 +4881,24 @@ router5.put("/:id", authenticate, async (req, res) => {
         }
       }
     });
-    const isResubmit = Boolean(req.body.resubmit) && ["CHANGES_REQUESTED" /* CHANGES_REQUESTED */, "REVISION_REQUIRED" /* REVISION_REQUIRED */].includes(competition.status);
+    const isResubmit = Boolean(req.body.resubmit) && [
+      "CHANGES_REQUESTED" /* CHANGES_REQUESTED */,
+      "REVISION_REQUIRED" /* REVISION_REQUIRED */,
+      "RETURNED_BY_HOD" /* RETURNED_BY_HOD */,
+      "RETURNED_BY_ADMIN_OFFICE" /* RETURNED_BY_ADMIN_OFFICE */,
+      "RETURNED_BY_DSW" /* RETURNED_BY_DSW */,
+      "RETURNED_BY_VC" /* RETURNED_BY_VC */
+    ].includes(competition.status);
     if (isResubmit) {
       const prevStatus = competition.status;
       const resumeLevel = req.body.materialScopeChange ? getInitialSubmissionRoute(req.userRoles || []).level : competition.returnedFromLevel || getInitialSubmissionRoute(req.userRoles || []).level;
       const statusByLevel = {
         ["HOD" /* HOD */]: "PENDING_HOD_APPROVAL" /* PENDING_HOD_APPROVAL */,
+        ["ADMIN_OFFICE" /* ADMIN_OFFICE */]: "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */,
         ["HOS" /* HOS */]: "PENDING_HOS_APPROVAL" /* PENDING_HOS_APPROVAL */,
         ["DSW" /* DSW */]: "PENDING_DSW_APPROVAL" /* PENDING_DSW_APPROVAL */,
-        ["NONE" /* NONE */]: "APPROVED_BY_DSW" /* APPROVED_BY_DSW */
+        ["VC" /* VC */]: "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */,
+        ["NONE" /* NONE */]: "FINAL_APPROVED" /* FINAL_APPROVED */
       };
       const nextStatus = statusByLevel[resumeLevel];
       competition.status = nextStatus;
@@ -3749,7 +4954,11 @@ router5.post("/:id/submit", authenticate, async (req, res) => {
     const submittable = [
       "DRAFT" /* DRAFT */,
       "CHANGES_REQUESTED" /* CHANGES_REQUESTED */,
-      "REVISION_REQUIRED" /* REVISION_REQUIRED */
+      "REVISION_REQUIRED" /* REVISION_REQUIRED */,
+      "RETURNED_BY_HOD" /* RETURNED_BY_HOD */,
+      "RETURNED_BY_ADMIN_OFFICE" /* RETURNED_BY_ADMIN_OFFICE */,
+      "RETURNED_BY_DSW" /* RETURNED_BY_DSW */,
+      "RETURNED_BY_VC" /* RETURNED_BY_VC */
     ];
     if (!submittable.includes(competition.status)) {
       res.status(400).json({
@@ -3759,14 +4968,23 @@ router5.post("/:id/submit", authenticate, async (req, res) => {
       return;
     }
     const previousStatus = competition.status;
-    const isResubmission = ["CHANGES_REQUESTED" /* CHANGES_REQUESTED */, "REVISION_REQUIRED" /* REVISION_REQUIRED */].includes(previousStatus);
+    const isResubmission = [
+      "CHANGES_REQUESTED" /* CHANGES_REQUESTED */,
+      "REVISION_REQUIRED" /* REVISION_REQUIRED */,
+      "RETURNED_BY_HOD" /* RETURNED_BY_HOD */,
+      "RETURNED_BY_ADMIN_OFFICE" /* RETURNED_BY_ADMIN_OFFICE */,
+      "RETURNED_BY_DSW" /* RETURNED_BY_DSW */,
+      "RETURNED_BY_VC" /* RETURNED_BY_VC */
+    ].includes(previousStatus);
     const route = getInitialSubmissionRoute(req.userRoles || []);
     const targetLevel = isResubmission && competition.returnedFromLevel ? competition.returnedFromLevel : route.level;
     const statusByLevel = {
       ["HOD" /* HOD */]: "PENDING_HOD_APPROVAL" /* PENDING_HOD_APPROVAL */,
+      ["ADMIN_OFFICE" /* ADMIN_OFFICE */]: "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */,
       ["HOS" /* HOS */]: "PENDING_HOS_APPROVAL" /* PENDING_HOS_APPROVAL */,
       ["DSW" /* DSW */]: "PENDING_DSW_APPROVAL" /* PENDING_DSW_APPROVAL */,
-      ["NONE" /* NONE */]: "APPROVED_BY_DSW" /* APPROVED_BY_DSW */
+      ["VC" /* VC */]: "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */,
+      ["NONE" /* NONE */]: "FINAL_APPROVED" /* FINAL_APPROVED */
     };
     const newStatus = statusByLevel[targetLevel];
     competition.status = newStatus;
@@ -3837,7 +5055,7 @@ async function processLevelReview(req, res, level) {
       res.status(404).json({ success: false, message: "Competition not found." });
       return;
     }
-    if (level !== "DSW" /* DSW */ && competition.organizer.toString() === req.user._id.toString()) {
+    if (level !== "VC" /* VC */ && competition.organizer.toString() === req.user._id.toString()) {
       res.status(403).json({
         success: false,
         message: "Authority violation: You cannot approve or review your own competition proposal."
@@ -3863,20 +5081,26 @@ async function processLevelReview(req, res, level) {
         return;
       }
     }
+    const creatorOrigin = competition.creatorRoleAtSubmission || "FACULTY";
+    const hasHodApproval = Boolean(competition.hodApproval?.approvedBy) || ["HOD", "HOS", "ADMIN_OFFICE", "DSW", "VC"].includes(creatorOrigin);
+    const hasAdminOfficeApproval = Boolean(competition.adminOfficeApproval?.approvedBy) || ["ADMIN_OFFICE", "DSW", "VC"].includes(creatorOrigin);
+    const hasDswApproval = Boolean(competition.dswApproval?.approvedBy) || ["DSW", "VC"].includes(creatorOrigin);
     const allowedAtLevel = {
       ["HOD" /* HOD */]: competition.currentApprovalLevel === "HOD" /* HOD */ || ["PENDING_HOD_APPROVAL" /* PENDING_HOD_APPROVAL */, "SUBMITTED_TO_HOD" /* SUBMITTED_TO_HOD */].includes(competition.status),
+      ["ADMIN_OFFICE" /* ADMIN_OFFICE */]: hasHodApproval && (competition.currentApprovalLevel === "ADMIN_OFFICE" /* ADMIN_OFFICE */ || competition.status === "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */),
       ["HOS" /* HOS */]: competition.currentApprovalLevel === "HOS" /* HOS */ || competition.status === "PENDING_HOS_APPROVAL" /* PENDING_HOS_APPROVAL */,
-      ["DSW" /* DSW */]: competition.currentApprovalLevel === "DSW" /* DSW */ || [
+      ["DSW" /* DSW */]: hasHodApproval && hasAdminOfficeApproval && (competition.currentApprovalLevel === "DSW" /* DSW */ || [
         "PENDING_DSW_APPROVAL" /* PENDING_DSW_APPROVAL */,
         "SUBMITTED" /* SUBMITTED */,
         "UNDER_REVIEW" /* UNDER_REVIEW */,
         "RESUBMITTED" /* RESUBMITTED */
-      ].includes(competition.status)
+      ].includes(competition.status)),
+      ["VC" /* VC */]: hasHodApproval && hasAdminOfficeApproval && hasDswApproval && (competition.currentApprovalLevel === "VC" /* VC */ || competition.status === "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */)
     };
     if (!allowedAtLevel[level]) {
       res.status(400).json({
         success: false,
-        message: `Proposal is currently at ${competition.currentApprovalLevel || competition.status} stage and cannot be reviewed at the ${level} level.`
+        message: `Proposal is currently at ${competition.currentApprovalLevel || competition.status} stage and cannot bypass earlier approvals to be reviewed at ${level}.`
       });
       return;
     }
@@ -3886,42 +5110,72 @@ async function processLevelReview(req, res, level) {
     let returnedFrom = null;
     if (action === "APPROVE") {
       if (level === "HOD" /* HOD */) {
-        newStatus = "PENDING_HOS_APPROVAL" /* PENDING_HOS_APPROVAL */;
-        nextLevel = "HOS" /* HOS */;
+        newStatus = "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */;
+        nextLevel = "ADMIN_OFFICE" /* ADMIN_OFFICE */;
         competition.hodApproval = {
           approvedBy: req.user._id,
           approvedAt: /* @__PURE__ */ new Date(),
           remarks: remarks || "Approved by HOD"
         };
         competition.hodRemarks = remarks || "Approved by HOD";
-      } else if (level === "HOS" /* HOS */) {
+      } else if (level === "ADMIN_OFFICE" /* ADMIN_OFFICE */) {
         newStatus = "PENDING_DSW_APPROVAL" /* PENDING_DSW_APPROVAL */;
         nextLevel = "DSW" /* DSW */;
+        competition.adminOfficeApproval = {
+          approvedBy: req.user._id,
+          approvedAt: /* @__PURE__ */ new Date(),
+          remarks: remarks || "Approved by Administrative Office"
+        };
+        competition.adminOfficeRemarks = remarks || "Approved by Administrative Office";
+      } else if (level === "HOS" /* HOS */) {
+        newStatus = "PENDING_ADMIN_OFFICE_APPROVAL" /* PENDING_ADMIN_OFFICE_APPROVAL */;
+        nextLevel = "ADMIN_OFFICE" /* ADMIN_OFFICE */;
         competition.hosApproval = {
           approvedBy: req.user._id,
           approvedAt: /* @__PURE__ */ new Date(),
           remarks: remarks || "Approved by HOS"
         };
         competition.hosRemarks = remarks || "Approved by HOS";
-      } else {
-        newStatus = "APPROVED_BY_DSW" /* APPROVED_BY_DSW */;
-        nextLevel = "NONE" /* NONE */;
+      } else if (level === "DSW" /* DSW */) {
+        newStatus = "PENDING_VC_APPROVAL" /* PENDING_VC_APPROVAL */;
+        nextLevel = "VC" /* VC */;
         competition.dswApproval = {
           approvedBy: req.user._id,
           approvedAt: /* @__PURE__ */ new Date(),
-          remarks: remarks || "Final approval granted by DSW"
+          remarks: remarks || "Approved by DSW"
         };
-        competition.dswRemarks = remarks || "Final approval granted by DSW";
+        competition.dswRemarks = remarks || "Approved by DSW";
         if (centralCoordinatorId) {
           competition.centralCoordinator = centralCoordinatorId;
         }
+      } else {
+        newStatus = "FINAL_APPROVED" /* FINAL_APPROVED */;
+        nextLevel = "NONE" /* NONE */;
+        competition.vcApproval = {
+          approvedBy: req.user._id,
+          approvedAt: /* @__PURE__ */ new Date(),
+          remarks: remarks || "Final approval granted by Vice Chancellor"
+        };
+        competition.vcRemarks = remarks || "Final approval granted by Vice Chancellor";
       }
     } else if (action === "REJECT") {
-      newStatus = "REJECTED" /* REJECTED */;
+      const rejectStatusByLevel = {
+        ["HOD" /* HOD */]: "REJECTED_BY_HOD" /* REJECTED_BY_HOD */,
+        ["ADMIN_OFFICE" /* ADMIN_OFFICE */]: "REJECTED_BY_ADMIN_OFFICE" /* REJECTED_BY_ADMIN_OFFICE */,
+        ["DSW" /* DSW */]: "REJECTED_BY_DSW" /* REJECTED_BY_DSW */,
+        ["VC" /* VC */]: "REJECTED_BY_VC" /* REJECTED_BY_VC */
+      };
+      newStatus = rejectStatusByLevel[level] || "REJECTED" /* REJECTED */;
       nextLevel = "NONE" /* NONE */;
       competition.rejectionReason = remarks;
     } else {
-      newStatus = "CHANGES_REQUESTED" /* CHANGES_REQUESTED */;
+      const returnStatusByLevel = {
+        ["HOD" /* HOD */]: "RETURNED_BY_HOD" /* RETURNED_BY_HOD */,
+        ["ADMIN_OFFICE" /* ADMIN_OFFICE */]: "RETURNED_BY_ADMIN_OFFICE" /* RETURNED_BY_ADMIN_OFFICE */,
+        ["DSW" /* DSW */]: "RETURNED_BY_DSW" /* RETURNED_BY_DSW */,
+        ["VC" /* VC */]: "RETURNED_BY_VC" /* RETURNED_BY_VC */
+      };
+      newStatus = returnStatusByLevel[level] || "CHANGES_REQUESTED" /* CHANGES_REQUESTED */;
       nextLevel = "NONE" /* NONE */;
       returnedFrom = level;
       competition.revisionNotes = remarks;
@@ -3959,32 +5213,49 @@ async function processLevelReview(req, res, level) {
     const creatorMsg = action === "APPROVE" ? nextLevel !== "NONE" /* NONE */ ? `"${competition.title}" was approved by ${level} (${req.user.name}) and forwarded to ${nextLevel}.` : `"${competition.title}" received FINAL APPROVAL from DSW (${req.user.name}) and is ready to publish!` : action === "REJECT" ? `"${competition.title}" was rejected by ${level} (${req.user.name}): ${remarks}` : `Modifications were requested on "${competition.title}" by ${level} (${req.user.name}): ${remarks}`;
     await sendNotification({
       recipient: competition.organizer,
-      title: `Proposal ${action === "APPROVE" ? "Approved" : action === "REJECT" ? "Rejected" : "Changes Requested"} (${level})`,
+      title: `Proposal ${action === "APPROVE" ? "Approved" : action === "REJECT" ? "Rejected" : "Returned"} (${level})`,
       message: creatorMsg,
       type: action === "APPROVE" ? "SUCCESS" : action === "REJECT" ? "ALERT" : "WARNING",
       actionUrl: `/competitions/${competition._id}`
     });
+    const creatorUser = await User.findById(competition.organizer).select("email name").lean();
+    if (creatorUser?.email) {
+      sendProposalWorkflowEmail({
+        to: creatorUser.email,
+        recipientUser: competition.organizer,
+        recipientName: creatorUser.name,
+        proposalId: competition._id.toString(),
+        proposalCode: competition.proposalCode || competition.code,
+        proposalTitle: competition.title,
+        currentStatus: newStatus,
+        actionRequired: action === "APPROVE" ? nextLevel !== "NONE" /* NONE */ ? `Forwarded to ${nextLevel}` : "Final Approved by Vice Chancellor" : action === "REJECT" ? `Rejected by ${level}` : `Modifications Requested by ${level}`,
+        remarks,
+        emailType: `PROPOSAL_${level}_${action}`
+      }).catch(() => {
+      });
+    }
     if (action === "APPROVE" && nextLevel !== "NONE" /* NONE */) {
       await notifyTargetLevelApprovers(
         nextLevel,
         competition,
         `Proposal Forwarded by ${level} for ${nextLevel} Approval`,
-        `"${competition.title}" (${competition.code}) was endorsed by ${level} and awaits your review.`
+        `"${competition.title}" (${competition.code}) was endorsed by ${level} and awaits your review.`,
+        remarks
       );
     }
-    if (action === "APPROVE" && level === "DSW" /* DSW */) {
+    if (action === "APPROVE" && level === "VC" /* VC */) {
       await notifyDepartmentHods(
         competition.organizingDepartment,
         competition.organizingSchool,
-        "Department Proposal Approved by DSW",
-        `"${competition.title}" has received final DSW approval.`,
+        "Department Proposal Final Approved by VC",
+        `"${competition.title}" has received final Vice Chancellor approval.`,
         `/competitions/${competition._id}`,
         "SUCCESS"
       );
-      await notifySchoolHos(
-        competition.organizingSchool,
-        "School Proposal Approved by DSW",
-        `"${competition.title}" has received final DSW approval.`,
+      await broadcastToRoles(
+        ["ADMIN_OFFICE" /* ADMIN_OFFICE */, "DSW_ADMIN" /* DSW_ADMIN */],
+        "Proposal Final Approved by Vice Chancellor",
+        `"${competition.title}" received FINAL APPROVAL from Vice Chancellor and is ready for publication.`,
         `/competitions/${competition._id}`,
         "SUCCESS"
       );
@@ -4011,21 +5282,33 @@ router5.post(
   async (req, res) => processLevelReview(req, res, "HOS" /* HOS */)
 );
 router5.post(
+  "/:id/admin-office-review",
+  authenticate,
+  requireExactRoles("ADMIN_OFFICE" /* ADMIN_OFFICE */),
+  async (req, res) => processLevelReview(req, res, "ADMIN_OFFICE" /* ADMIN_OFFICE */)
+);
+router5.post(
   "/:id/dsw-review",
   authenticate,
-  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */),
+  requireExactRoles("DSW_ADMIN" /* DSW_ADMIN */),
   async (req, res) => processLevelReview(req, res, "DSW" /* DSW */)
+);
+router5.post(
+  "/:id/vc-review",
+  authenticate,
+  requireExactRoles("VICE_CHANCELLOR" /* VICE_CHANCELLOR */, "SUPER_ADMIN" /* SUPER_ADMIN */),
+  async (req, res) => processLevelReview(req, res, "VC" /* VC */)
 );
 router5.post(
   "/:id/review",
   authenticate,
-  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */),
+  requireExactRoles("DSW_ADMIN" /* DSW_ADMIN */),
   async (req, res) => processLevelReview(req, res, "DSW" /* DSW */)
 );
 router5.post(
   "/:id/publish",
   authenticate,
-  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */),
+  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "VICE_CHANCELLOR" /* VICE_CHANCELLOR */, "SUPER_ADMIN" /* SUPER_ADMIN */),
   async (req, res) => {
     try {
       const competition = await Competition.findById(req.params.id);
@@ -4033,10 +5316,14 @@ router5.post(
         res.status(404).json({ success: false, message: "Competition not found." });
         return;
       }
-      if (!["APPROVED_BY_DSW" /* APPROVED_BY_DSW */, "APPROVED" /* APPROVED */].includes(competition.status)) {
+      if (![
+        "FINAL_APPROVED" /* FINAL_APPROVED */,
+        "APPROVED_BY_DSW" /* APPROVED_BY_DSW */,
+        "APPROVED" /* APPROVED */
+      ].includes(competition.status)) {
         res.status(400).json({
           success: false,
-          message: `Only DSW-approved competitions can be published. Current status is ${competition.status}.`
+          message: `Only Final Approved competitions can be published. Current status is ${competition.status}.`
         });
         return;
       }
@@ -5550,7 +6837,7 @@ var router12 = Router12();
 router12.get(
   "/dsw-overview",
   authenticate,
-  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */),
+  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */, "VICE_CHANCELLOR" /* VICE_CHANCELLOR */),
   async (req, res) => {
     try {
       const [
@@ -5641,7 +6928,7 @@ router12.get(
 router12.get(
   "/export/:reportType",
   authenticate,
-  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */),
+  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */, "VICE_CHANCELLOR" /* VICE_CHANCELLOR */),
   async (req, res) => {
     try {
       const { reportType } = req.params;
@@ -5718,7 +7005,7 @@ var router13 = Router13();
 router13.get(
   "/",
   authenticate,
-  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */),
+  requireRoles("DSW_ADMIN" /* DSW_ADMIN */, "SUPER_ADMIN" /* SUPER_ADMIN */, "VICE_CHANCELLOR" /* VICE_CHANCELLOR */, "TECH_ADMIN" /* TECH_ADMIN */),
   async (req, res) => {
     try {
       const { action, resourceType, role, search, page = 1, limit = 50 } = req.query;
@@ -6664,6 +7951,511 @@ router15.post("/ask", authenticateOptional, async (req, res) => {
 });
 var chatRoutes_default = router15;
 
+// src/routes/adminTechRoutes.ts
+import { Router as Router16 } from "express";
+import multer from "multer";
+import * as XLSX2 from "xlsx";
+import crypto2 from "crypto";
+init_User();
+init_Department();
+init_School();
+init_enums();
+var router16 = Router16();
+var upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowedExt = /\.(csv|xlsx|xls)$/i;
+    if (!allowedExt.test(file.originalname)) {
+      cb(new Error("Only .csv, .xlsx, and .xls files are allowed."));
+      return;
+    }
+    cb(null, true);
+  }
+});
+var ALLOWED_IMPORT_ROLES = /* @__PURE__ */ new Set([
+  "FACULTY" /* FACULTY */,
+  "HOD" /* HOD */,
+  "ADMIN_OFFICE" /* ADMIN_OFFICE */,
+  "DSW_ADMIN" /* DSW_ADMIN */,
+  "VICE_CHANCELLOR" /* VICE_CHANCELLOR */,
+  "TECH_ADMIN" /* TECH_ADMIN */,
+  "HOS" /* HOS */,
+  "SCHOOL_COORDINATOR" /* SCHOOL_COORDINATOR */,
+  "CULTURAL_COORDINATOR" /* CULTURAL_COORDINATOR */,
+  "COMPETITION_ORGANIZER" /* COMPETITION_ORGANIZER */,
+  "JUDGE" /* JUDGE */
+]);
+var ROLE_ALIASES = {
+  FACULTY: "FACULTY" /* FACULTY */,
+  APPLICANT: "FACULTY" /* FACULTY */,
+  "FACULTY / APPLICANT": "FACULTY" /* FACULTY */,
+  HOD: "HOD" /* HOD */,
+  "HEAD OF DEPARTMENT": "HOD" /* HOD */,
+  ADMIN_OFFICE: "ADMIN_OFFICE" /* ADMIN_OFFICE */,
+  "ADMINISTRATIVE OFFICE": "ADMIN_OFFICE" /* ADMIN_OFFICE */,
+  "ADMIN OFFICE": "ADMIN_OFFICE" /* ADMIN_OFFICE */,
+  DSW: "DSW_ADMIN" /* DSW_ADMIN */,
+  DSW_ADMIN: "DSW_ADMIN" /* DSW_ADMIN */,
+  VC: "VICE_CHANCELLOR" /* VICE_CHANCELLOR */,
+  VICE_CHANCELLOR: "VICE_CHANCELLOR" /* VICE_CHANCELLOR */,
+  "VICE CHANCELLOR": "VICE_CHANCELLOR" /* VICE_CHANCELLOR */,
+  TECH_ADMIN: "TECH_ADMIN" /* TECH_ADMIN */,
+  "TECHNICAL SYSTEM ADMINISTRATOR": "TECH_ADMIN" /* TECH_ADMIN */,
+  "TECH ADMIN": "TECH_ADMIN" /* TECH_ADMIN */,
+  HOS: "HOS" /* HOS */,
+  SCHOOL_COORDINATOR: "SCHOOL_COORDINATOR" /* SCHOOL_COORDINATOR */,
+  CULTURAL_COORDINATOR: "CULTURAL_COORDINATOR" /* CULTURAL_COORDINATOR */,
+  JUDGE: "JUDGE" /* JUDGE */
+};
+function normalizeHeaderKey(key) {
+  return key.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function extractField(rawRow, candidates) {
+  const entries = Object.entries(rawRow);
+  for (const cand of candidates) {
+    const found = entries.find(([k]) => normalizeHeaderKey(k) === cand);
+    if (found && found[1] !== void 0 && found[1] !== null) {
+      return String(found[1]).trim();
+    }
+  }
+  return "";
+}
+async function parseAndValidateEmployeeRows(rawRows) {
+  const [existingUsers, departments, schools] = await Promise.all([
+    User.find({}).select("employeeId email").lean(),
+    Department.find({}).select("name code school").lean(),
+    School.find({}).select("name code").lean()
+  ]);
+  const existingEmpIds = new Set(existingUsers.map((u) => (u.employeeId || "").toLowerCase()).filter(Boolean));
+  const existingEmails = new Set(existingUsers.map((u) => (u.email || "").toLowerCase()).filter(Boolean));
+  const seenEmpIds = /* @__PURE__ */ new Set();
+  const seenEmails = /* @__PURE__ */ new Set();
+  const rows = [];
+  let validRecords = 0;
+  let duplicateRecords = 0;
+  let invalidRecords = 0;
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  for (let i = 0; i < rawRows.length; i++) {
+    const raw = rawRows[i];
+    const rowNumber = i + 2;
+    const employeeId = extractField(raw, ["employeeid", "empid", "id"]);
+    const fullName = extractField(raw, ["fullname", "name", "employeename"]);
+    const email = extractField(raw, ["officialemail", "email", "universityemail"]).toLowerCase();
+    const designation = extractField(raw, ["designation", "title", "position"]) || "Faculty Member";
+    const department = extractField(raw, ["department", "dept", "departmentname"]);
+    const assignedRoleRaw = extractField(raw, ["assignedrole", "role", "systemrole"]);
+    const temporaryPassword = extractField(raw, ["temporarypassword", "temppassword", "password", "initialpassword"]);
+    const errors = [];
+    let isDuplicate = false;
+    if (!employeeId) errors.push("Missing Employee ID");
+    if (!fullName) errors.push("Missing Full Name");
+    if (!email) errors.push("Missing Official Email");
+    else if (!emailRegex.test(email)) errors.push("Invalid email format");
+    if (!department) errors.push("Missing Department");
+    if (!assignedRoleRaw) errors.push("Missing Assigned Role");
+    const normalizedRoleKey = assignedRoleRaw.toUpperCase().trim();
+    const resolvedRole = ROLE_ALIASES[normalizedRoleKey] || (ALLOWED_IMPORT_ROLES.has(normalizedRoleKey) ? normalizedRoleKey : void 0);
+    if (assignedRoleRaw && !resolvedRole) {
+      errors.push(`Unsupported role "${assignedRoleRaw}"`);
+    }
+    let matchedDept = null;
+    if (department) {
+      const deptLower = department.toLowerCase();
+      matchedDept = departments.find(
+        (d) => d.name.toLowerCase() === deptLower || d.code.toLowerCase() === deptLower
+      );
+      if (!matchedDept) {
+        const matchedSchool = schools.find(
+          (s) => s.name.toLowerCase() === deptLower || s.code.toLowerCase() === deptLower
+        );
+        if (!matchedSchool && !["administrative office", "admin office", "dsw", "directorate of student welfare", "vice chancellor office", "it & systems", "central administration"].includes(deptLower)) {
+          errors.push(`Unknown department "${department}"`);
+        }
+      }
+    }
+    if (employeeId) {
+      const empKey = employeeId.toLowerCase();
+      if (existingEmpIds.has(empKey) || seenEmpIds.has(empKey)) {
+        errors.push(`Duplicate Employee ID "${employeeId}"`);
+        isDuplicate = true;
+      }
+      seenEmpIds.add(empKey);
+    }
+    if (email) {
+      if (existingEmails.has(email) || seenEmails.has(email)) {
+        errors.push(`Duplicate email "${email}"`);
+        isDuplicate = true;
+      }
+      seenEmails.add(email);
+    }
+    let status = "VALID";
+    if (isDuplicate) {
+      status = "DUPLICATE";
+      duplicateRecords += 1;
+    } else if (errors.length > 0) {
+      status = "INVALID";
+      invalidRecords += 1;
+    } else {
+      validRecords += 1;
+    }
+    rows.push({
+      rowNumber,
+      employeeId,
+      fullName,
+      email,
+      designation,
+      department,
+      assignedRoleRaw,
+      resolvedRole,
+      temporaryPassword: temporaryPassword || void 0,
+      departmentId: matchedDept?._id?.toString(),
+      schoolId: matchedDept?.school?.toString(),
+      status,
+      errors
+    });
+  }
+  const failedRows = rows.filter((r) => r.status !== "VALID");
+  const errorSheet = XLSX2.utils.json_to_sheet(
+    failedRows.map((r) => ({
+      Row: r.rowNumber,
+      EmployeeID: r.employeeId,
+      FullName: r.fullName,
+      Email: r.email,
+      Department: r.department,
+      AssignedRole: r.assignedRoleRaw,
+      Status: r.status,
+      Errors: r.errors.join("; ")
+    }))
+  );
+  const errorReportCsv = failedRows.length > 0 ? XLSX2.utils.sheet_to_csv(errorSheet) : "";
+  return {
+    rows,
+    summary: {
+      totalRecords: rows.length,
+      validRecords,
+      duplicateRecords,
+      invalidRecords
+    },
+    errorReportCsv
+  };
+}
+router16.use(authenticate, requireTechAdmin);
+router16.get("/employees/template", (_req, res) => {
+  const sampleData = [
+    {
+      "Employee ID": "CTU-EMP-101",
+      "Full Name": "Dr. Ananya Sharma",
+      "Official Email": "ananya.cse@ctuniversity.in",
+      Designation: "Assistant Professor",
+      Department: "Computer Science & Engineering",
+      "Assigned Role": "FACULTY",
+      "Temporary Password": "Temp@12345"
+    }
+  ];
+  const ws = XLSX2.utils.json_to_sheet(sampleData);
+  const wb = XLSX2.utils.book_new();
+  XLSX2.utils.book_append_sheet(wb, ws, "Employees");
+  const buf = XLSX2.write(wb, { type: "buffer", bookType: "xlsx" });
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", 'attachment; filename="ctu_employee_import_template.xlsx"');
+  res.send(buf);
+});
+router16.post("/employees/preview", upload.single("file"), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ success: false, message: "Please upload a .csv or .xlsx file." });
+      return;
+    }
+    const workbook = XLSX2.read(req.file.buffer, { type: "buffer" });
+    const firstSheet = workbook.SheetNames[0];
+    if (!firstSheet) {
+      res.status(400).json({ success: false, message: "Uploaded file contains no worksheets." });
+      return;
+    }
+    const rawRows = XLSX2.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: "" });
+    if (rawRows.length === 0) {
+      res.status(400).json({ success: false, message: "Uploaded file has no employee rows." });
+      return;
+    }
+    const parsed = await parseAndValidateEmployeeRows(rawRows);
+    res.json({
+      success: true,
+      data: parsed
+    });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message || "Failed to parse file." });
+  }
+});
+router16.post("/employees/import", upload.single("file"), async (req, res) => {
+  try {
+    let rawRows = [];
+    if (req.file) {
+      const workbook = XLSX2.read(req.file.buffer, { type: "buffer" });
+      const firstSheet = workbook.SheetNames[0];
+      if (!firstSheet) {
+        res.status(400).json({ success: false, message: "Uploaded file contains no worksheets." });
+        return;
+      }
+      rawRows = XLSX2.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: "" });
+    } else if (Array.isArray(req.body?.records)) {
+      rawRows = req.body.records;
+    } else {
+      res.status(400).json({ success: false, message: "Please provide a CSV/Excel file to import." });
+      return;
+    }
+    if (rawRows.length === 0) {
+      res.status(400).json({ success: false, message: "No employee records found to import." });
+      return;
+    }
+    const parsed = await parseAndValidateEmployeeRows(rawRows);
+    let importedCount = 0;
+    let failedCount = 0;
+    const failedRuntimeErrors = [];
+    for (const row of parsed.rows) {
+      if (row.status !== "VALID" || !row.resolvedRole) continue;
+      try {
+        const tempPass = row.temporaryPassword || `Ctu@${crypto2.randomBytes(4).toString("hex")}`;
+        const user = new User({
+          employeeId: row.employeeId,
+          name: row.fullName,
+          email: row.email,
+          designation: row.designation,
+          department: row.department,
+          departmentId: row.departmentId || void 0,
+          school: row.schoolId || void 0,
+          roles: [row.resolvedRole],
+          password: tempPass,
+          emailVerified: false,
+          mustChangePassword: true,
+          accountActivated: false,
+          isActive: true,
+          importedBy: req.user._id,
+          importedAt: /* @__PURE__ */ new Date()
+        });
+        await user.save();
+        importedCount += 1;
+      } catch (err) {
+        failedCount += 1;
+        failedRuntimeErrors.push(`Row ${row.rowNumber} (${row.employeeId}): ${err.message}`);
+      }
+    }
+    await logAudit({
+      user: req.user._id,
+      userName: req.user.name,
+      role: "TECH_ADMIN" /* TECH_ADMIN */,
+      action: "EMPLOYEE_BULK_IMPORT",
+      resourceType: "USER_IMPORT",
+      resourceId: req.user._id.toString(),
+      newState: {
+        totalRecords: parsed.summary.totalRecords,
+        importedCount,
+        duplicateRecords: parsed.summary.duplicateRecords,
+        invalidRecords: parsed.summary.invalidRecords,
+        failedCount
+      },
+      ipAddress: req.ip
+    });
+    res.json({
+      success: true,
+      message: `Imported ${importedCount} of ${parsed.summary.totalRecords} employee record(s).`,
+      data: {
+        summary: {
+          totalRecords: parsed.summary.totalRecords,
+          importedCount,
+          duplicateRecords: parsed.summary.duplicateRecords,
+          invalidRecords: parsed.summary.invalidRecords,
+          failedCount
+        },
+        errorReportCsv: parsed.errorReportCsv,
+        failedRuntimeErrors
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.get("/employees", async (req, res) => {
+  try {
+    const { search, role } = req.query;
+    const filter = {};
+    if (role && typeof role === "string") {
+      filter.roles = role;
+    }
+    if (search && typeof search === "string" && search.trim()) {
+      const q = search.trim();
+      filter.$or = [
+        { name: { $regex: q, $options: "i" } },
+        { email: { $regex: q, $options: "i" } },
+        { employeeId: { $regex: q, $options: "i" } },
+        { department: { $regex: q, $options: "i" } }
+      ];
+    }
+    const users = await User.find(filter).select("-password").populate("school", "name code").populate("departmentId", "name code").sort({ createdAt: -1 }).limit(200);
+    res.json({ success: true, data: users });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.patch("/employees/:id/role", async (req, res) => {
+  try {
+    const { role } = req.body;
+    if (!role || !ALLOWED_IMPORT_ROLES.has(role)) {
+      res.status(400).json({ success: false, message: "Invalid or unsupported system role." });
+      return;
+    }
+    const user = await User.findById(req.params.id).select("-password");
+    if (!user) {
+      res.status(404).json({ success: false, message: "Employee record not found." });
+      return;
+    }
+    const previousRoles = [...user.roles];
+    user.roles = [role];
+    await user.save();
+    await logAudit({
+      user: req.user._id,
+      userName: req.user.name,
+      role: "TECH_ADMIN" /* TECH_ADMIN */,
+      action: "USER_ROLE_UPDATED",
+      resourceType: "USER",
+      resourceId: user._id.toString(),
+      previousState: { roles: previousRoles },
+      newState: { roles: user.roles },
+      ipAddress: req.ip
+    });
+    res.json({ success: true, message: "Employee role updated.", data: user });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.patch("/employees/:id/status", async (req, res) => {
+  try {
+    const { isActive } = req.body;
+    if (typeof isActive !== "boolean") {
+      res.status(400).json({ success: false, message: "isActive boolean is required." });
+      return;
+    }
+    const user = await User.findById(req.params.id).select("-password");
+    if (!user) {
+      res.status(404).json({ success: false, message: "Employee record not found." });
+      return;
+    }
+    const prev = user.isActive;
+    user.isActive = isActive;
+    await user.save();
+    await logAudit({
+      user: req.user._id,
+      userName: req.user.name,
+      role: "TECH_ADMIN" /* TECH_ADMIN */,
+      action: isActive ? "USER_ACTIVATED" : "USER_DEACTIVATED",
+      resourceType: "USER",
+      resourceId: user._id.toString(),
+      previousState: { isActive: prev },
+      newState: { isActive },
+      ipAddress: req.ip
+    });
+    res.json({
+      success: true,
+      message: isActive ? "Account activated." : "Account deactivated.",
+      data: user
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.get("/smtp-config", async (_req, res) => {
+  try {
+    const cfg = await getSmtpConfig();
+    res.json({
+      success: true,
+      data: {
+        host: cfg.host,
+        port: cfg.port,
+        secure: cfg.secure,
+        user: cfg.user,
+        hasPassword: Boolean(cfg.password),
+        from: cfg.from,
+        testMode: cfg.testMode
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.put("/smtp-config", async (req, res) => {
+  try {
+    const { host, port, secure, user, password, from, testMode } = req.body;
+    const existing = await SystemSetting.findOne({ key: "SMTP_CONFIG" });
+    const prevVal = existing?.value || {};
+    const nextValue = {
+      host: host || prevVal.host || "smtp.gmail.com",
+      port: Number(port || prevVal.port || 587),
+      secure: typeof secure === "boolean" ? secure : Boolean(prevVal.secure),
+      user: user !== void 0 ? user : prevVal.user || "",
+      password: password ? password : prevVal.password || "",
+      from: from || prevVal.from || user || "noreply@ctuniversity.in",
+      testMode: typeof testMode === "boolean" ? testMode : Boolean(prevVal.testMode)
+    };
+    await SystemSetting.findOneAndUpdate(
+      { key: "SMTP_CONFIG" },
+      {
+        key: "SMTP_CONFIG",
+        value: nextValue,
+        category: "EMAIL",
+        description: "SMTP configuration for free email verification and notifications",
+        updatedBy: req.user._id
+      },
+      { upsert: true, new: true }
+    );
+    await logAudit({
+      user: req.user._id,
+      userName: req.user.name,
+      role: "TECH_ADMIN" /* TECH_ADMIN */,
+      action: "SMTP_CONFIG_UPDATED",
+      resourceType: "SYSTEM_SETTING",
+      resourceId: "SMTP_CONFIG",
+      newState: { host: nextValue.host, port: nextValue.port, user: nextValue.user, testMode: nextValue.testMode },
+      ipAddress: req.ip
+    });
+    res.json({ success: true, message: "SMTP configuration saved." });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.post("/smtp-config/test", async (_req, res) => {
+  try {
+    const result = await testSmtpConnection();
+    res.status(result.ok ? 200 : 400).json({
+      success: result.ok,
+      message: result.message,
+      data: result
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.get("/email-logs", async (_req, res) => {
+  try {
+    const logs = await EmailLog.find({}).select("-htmlBody -textBody").sort({ createdAt: -1 }).limit(100);
+    res.json({ success: true, data: logs });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+router16.post("/email-logs/:id/retry", async (req, res) => {
+  try {
+    const result = await retryEmailLog(req.params.id);
+    if (!result.success) {
+      res.status(400).json({ success: false, message: result.message, data: result.log });
+      return;
+    }
+    res.json({ success: true, message: result.message, data: result.log });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+var adminTechRoutes_default = router16;
+
 // src/app.ts
 var isConnected = false;
 var ensureConnected = async () => {
@@ -6729,6 +8521,7 @@ var createApp = () => {
     app2.use(`${prefix}/audit-logs`, auditRoutes_default);
     app2.use(`${prefix}/monitoring`, monitoringRoutes_default);
     app2.use(`${prefix}/chat`, chatRoutes_default);
+    app2.use(`${prefix}/tech-admin`, adminTechRoutes_default);
   };
   mountRoutes("/api");
   mountRoutes("");

@@ -17,6 +17,14 @@ export interface IUser extends Document {
   phone?: string;
   avatarUrl?: string;
   designation?: string;
+  emailVerified: boolean;
+  mustChangePassword: boolean;
+  accountActivated: boolean;
+  passwordChangedAt?: Date;
+  failedLoginAttempts: number;
+  lockUntil?: Date;
+  importedBy?: mongoose.Types.ObjectId;
+  importedAt?: Date;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -41,10 +49,18 @@ const UserSchema = new Schema<IUser>(
     programme: { type: String, trim: true },
     semester: { type: Number, min: 1, max: 12 },
     registrationNumber: { type: String, trim: true, index: true },
-    employeeId: { type: String, trim: true, index: true },
+    employeeId: { type: String, trim: true, unique: true, sparse: true, index: true },
     phone: { type: String, trim: true },
     avatarUrl: { type: String },
     designation: { type: String, trim: true },
+    emailVerified: { type: Boolean, default: true },
+    mustChangePassword: { type: Boolean, default: false },
+    accountActivated: { type: Boolean, default: true },
+    passwordChangedAt: { type: Date },
+    failedLoginAttempts: { type: Number, default: 0 },
+    lockUntil: { type: Date },
+    importedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    importedAt: { type: Date },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

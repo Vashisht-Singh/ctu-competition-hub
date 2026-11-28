@@ -79,31 +79,38 @@ export async function syncCompetitionWindowIfNeeded(comp: ICompetition): Promise
  * Determines the starting approval level and status when a creator submits a proposal.
  */
 export function getInitialSubmissionRoute(roles: UserRole[]): {
-  origin: 'FACULTY' | 'HOD' | 'HOS' | 'DSW';
+  origin: 'FACULTY' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
   status: CompetitionStatus;
   level: ApprovalLevel;
 } {
   const origin = getUserHierarchyOrigin(roles) || 'FACULTY';
 
-  if (origin === 'DSW') {
+  if (origin === 'VC') {
     return {
-      origin: 'DSW',
-      status: CompetitionStatus.APPROVED_BY_DSW,
+      origin: 'VC',
+      status: CompetitionStatus.FINAL_APPROVED,
       level: ApprovalLevel.NONE,
     };
   }
-  if (origin === 'HOS') {
+  if (origin === 'DSW') {
     return {
-      origin: 'HOS',
+      origin: 'DSW',
+      status: CompetitionStatus.PENDING_VC_APPROVAL,
+      level: ApprovalLevel.VC,
+    };
+  }
+  if (origin === 'ADMIN_OFFICE') {
+    return {
+      origin: 'ADMIN_OFFICE',
       status: CompetitionStatus.PENDING_DSW_APPROVAL,
       level: ApprovalLevel.DSW,
     };
   }
-  if (origin === 'HOD') {
+  if (origin === 'HOS' || origin === 'HOD') {
     return {
-      origin: 'HOD',
-      status: CompetitionStatus.PENDING_HOS_APPROVAL,
-      level: ApprovalLevel.HOS,
+      origin: origin === 'HOS' ? 'HOS' : 'HOD',
+      status: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
+      level: ApprovalLevel.ADMIN_OFFICE,
     };
   }
   return {
@@ -183,9 +190,36 @@ export async function recordApprovalTransition(params: {
     proposal.returnedFromLevel = returnedFromLevel !== undefined ? returnedFromLevel : proposal.returnedFromLevel;
     proposal.status = newStatus;
     if (decision === 'SUBMITTED' && !proposal.submittedAt) proposal.submittedAt = now;
-    if (decision === 'APPROVED' && approvalLevel === ApprovalLevel.HOD) proposal.hodApprovedAt = now;
-    if (decision === 'APPROVED' && approvalLevel === ApprovalLevel.HOS) proposal.hosApprovedAt = now;
-    if (decision === 'APPROVED' && approvalLevel === ApprovalLevel.DSW) proposal.dswApprovedAt = now;
+    if (decision === 'APPROVED') {
+      if (approvalLevel === ApprovalLevel.HOD) {
+        proposal.hodApprovedAt = now;
+        proposal.hodApprovalStatus = 'APPROVED';
+      } else if (approvalLevel === ApprovalLevel.ADMIN_OFFICE) {
+        proposal.adminOfficeApprovedAt = now;
+        proposal.administrativeApprovalStatus = 'APPROVED';
+      } else if (approvalLevel === ApprovalLevel.HOS) {
+        proposal.hosApprovedAt = now;
+      } else if (approvalLevel === ApprovalLevel.DSW) {
+        proposal.dswApprovedAt = now;
+        proposal.dswApprovalStatus = 'APPROVED';
+      } else if (approvalLevel === ApprovalLevel.VC) {
+        proposal.vcApprovedAt = now;
+        proposal.vcApprovalStatus = 'APPROVED';
+        proposal.finalStatus = 'FINAL_APPROVED';
+      }
+    } else if (decision === 'REJECTED') {
+      if (approvalLevel === ApprovalLevel.HOD) proposal.hodApprovalStatus = 'REJECTED';
+      if (approvalLevel === ApprovalLevel.ADMIN_OFFICE) proposal.administrativeApprovalStatus = 'REJECTED';
+      if (approvalLevel === ApprovalLevel.DSW) proposal.dswApprovalStatus = 'REJECTED';
+      if (approvalLevel === ApprovalLevel.VC) proposal.vcApprovalStatus = 'REJECTED';
+      proposal.finalStatus = 'REJECTED';
+    } else if (decision === 'CHANGES_REQUESTED') {
+      if (approvalLevel === ApprovalLevel.HOD) proposal.hodApprovalStatus = 'RETURNED';
+      if (approvalLevel === ApprovalLevel.ADMIN_OFFICE) proposal.administrativeApprovalStatus = 'RETURNED';
+      if (approvalLevel === ApprovalLevel.DSW) proposal.dswApprovalStatus = 'RETURNED';
+      if (approvalLevel === ApprovalLevel.VC) proposal.vcApprovalStatus = 'RETURNED';
+    }
+    proposal.currentApprovalStage = newStatus;
     if (decision === 'PUBLISHED') proposal.publishedAt = now;
     await proposal.save();
   }
@@ -378,7 +412,59 @@ export async function ensureOrgHierarchySynced(): Promise<void> {
       }
     }
 
-    // 5. Backfill currentApprovalLevel on any existing non-draft/non-terminal competitions
+    // 5. Ensure Administrative Office, Vice Chancellor, and Technical System Administrator demo accounts exist
+    const ensureSpecialUser = async (
+      email: string,
+      name: string,
+      roles: UserRole[],
+      employeeId: string,
+      designation: string,
+      department: string
+    ) => {
+      const existing = await User.findOne({ email });
+      if (!existing) {
+        await User.create({
+          name,
+          email,
+          password: defaultPassword,
+          roles,
+          employeeId,
+          designation,
+          department,
+          emailVerified: true,
+          mustChangePassword: false,
+          accountActivated: true,
+          isActive: true,
+        });
+      }
+    };
+
+    await ensureSpecialUser(
+      'admin.office@ctuniversity.in',
+      'Mr. Vikramjit Singh (Administrative Office)',
+      [UserRole.ADMIN_OFFICE],
+      'CTU-ADM-0001',
+      'Senior Administrative Officer',
+      'Administrative Office'
+    );
+    await ensureSpecialUser(
+      'vc@ctuniversity.in',
+      'Prof. (Dr.) Manbir Singh (Vice Chancellor)',
+      [UserRole.VICE_CHANCELLOR, UserRole.SUPER_ADMIN],
+      'CTU-VC-0001',
+      'Vice Chancellor',
+      'Vice Chancellor Office'
+    );
+    await ensureSpecialUser(
+      'tech.admin@ctuniversity.in',
+      'Er. Karanveer Singh (Tech System Admin)',
+      [UserRole.TECH_ADMIN],
+      'CTU-TECH-0001',
+      'Technical System Administrator',
+      'IT & Systems'
+    );
+
+    // 6. Backfill currentApprovalLevel on any existing non-draft/non-terminal competitions
     await Competition.updateMany(
       {
         status: { $in: [CompetitionStatus.SUBMITTED, CompetitionStatus.UNDER_REVIEW, CompetitionStatus.RESUBMITTED] },

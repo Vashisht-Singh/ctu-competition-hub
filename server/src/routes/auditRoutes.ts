@@ -10,7 +10,7 @@ const router = Router();
 router.get(
   '/',
   authenticate,
-  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN),
+  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN, UserRole.VICE_CHANCELLOR, UserRole.TECH_ADMIN),
   async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const { action, resourceType, role, search, page = 1, limit = 50 } = req.query;

@@ -38,6 +38,7 @@ import reportRoutes from './routes/reportRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
 import monitoringRoutes from './routes/monitoringRoutes.js';
 import chatRoutes from './routes/chatRoutes.js';
+import adminTechRoutes from './routes/adminTechRoutes.js';
 
 export const createApp = (): express.Application => {
   const app = express();
@@ -98,6 +99,7 @@ export const createApp = (): express.Application => {
     app.use(`${prefix}/audit-logs`, auditRoutes);
     app.use(`${prefix}/monitoring`, monitoringRoutes);
     app.use(`${prefix}/chat`, chatRoutes);
+    app.use(`${prefix}/tech-admin`, adminTechRoutes);
   };
 
   mountRoutes('/api');

@@ -25,7 +25,10 @@ export const Sidebar: React.FC = () => {
   const { user } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
 
-  const isDswOrAdmin = user?.roles?.some((r) => [UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN].includes(r));
+  const isVc = user?.roles?.some((r) => [UserRole.VICE_CHANCELLOR, UserRole.SUPER_ADMIN].includes(r));
+  const isTechAdmin = user?.roles?.includes(UserRole.TECH_ADMIN);
+  const isAdminOffice = user?.roles?.includes(UserRole.ADMIN_OFFICE);
+  const isDswOrAdmin = user?.roles?.includes(UserRole.DSW_ADMIN);
   const isHos = user?.roles?.some((r) => [UserRole.HOS, UserRole.SCHOOL_COORDINATOR].includes(r));
   const isHod = user?.roles?.includes(UserRole.HOD);
   const isCulturalCoord = user?.roles?.includes(UserRole.CULTURAL_COORDINATOR);
@@ -47,7 +50,70 @@ export const Sidebar: React.FC = () => {
       }`}
     >
       <div className="p-3 space-y-6 overflow-y-auto">
-        {/* DSW & Super Admin Navigation */}
+        {/* Technical System Administrator Navigation */}
+        {isTechAdmin && (
+          <div>
+            {!collapsed && (
+              <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-rose-500">
+                Technical System Admin
+              </p>
+            )}
+            <nav className="space-y-1">
+              <NavLink to="/tech-admin/dashboard" className={navItemClass}>
+                <LayoutDashboard className="w-4 h-4 flex-shrink-0" />
+                {!collapsed && <span>Tech Admin Console</span>}
+              </NavLink>
+              <NavLink to="/audit-logs" className={navItemClass}>
+                <ShieldAlert className="w-4 h-4 flex-shrink-0" />
+                {!collapsed && <span>System Audit Logs</span>}
+              </NavLink>
+            </nav>
+          </div>
+        )}
+
+        {/* Vice Chancellor (Super Admin) Navigation */}
+        {isVc && (
+          <div>
+            {!collapsed && (
+              <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-amber-600">
+                Vice Chancellor Office
+              </p>
+            )}
+            <nav className="space-y-1">
+              <NavLink to="/vc/dashboard" className={navItemClass}>
+                <CheckSquare className="w-4 h-4 flex-shrink-0" />
+                {!collapsed && <span>VC Final Approvals</span>}
+              </NavLink>
+              <NavLink to="/reports" className={navItemClass}>
+                <BarChart3 className="w-4 h-4 flex-shrink-0" />
+                {!collapsed && <span>Institutional Reports</span>}
+              </NavLink>
+              <NavLink to="/audit-logs" className={navItemClass}>
+                <ShieldAlert className="w-4 h-4 flex-shrink-0" />
+                {!collapsed && <span>Approval History</span>}
+              </NavLink>
+            </nav>
+          </div>
+        )}
+
+        {/* Administrative Office Navigation */}
+        {isAdminOffice && (
+          <div>
+            {!collapsed && (
+              <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-cyan-600">
+                Administrative Office
+              </p>
+            )}
+            <nav className="space-y-1">
+              <NavLink to="/admin-office/dashboard" className={navItemClass}>
+                <CheckSquare className="w-4 h-4 flex-shrink-0" />
+                {!collapsed && <span>Admin Office Scrutiny</span>}
+              </NavLink>
+            </nav>
+          </div>
+        )}
+
+        {/* DSW Authority Navigation */}
         {isDswOrAdmin && (
           <div>
             {!collapsed && (

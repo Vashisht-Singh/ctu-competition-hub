@@ -10,10 +10,14 @@ import { authenticate, authenticateOptional, AuthRequest } from '../middleware/a
 import {
   requireRoles,
   requireExactRoles,
+  isVcRole,
   isDswRole,
+  isAdminOfficeRole,
   isHosRole,
   isHodRole,
 } from '../middleware/rbac.js';
+import { sendProposalWorkflowEmail } from '../services/emailService.js';
+import { User } from '../models/User.js';
 import {
   ApprovalLevel,
   UserRole,
@@ -58,11 +62,15 @@ const sanitizeForStudentOrPublic = (compDoc: any) => {
   // Strip confidential internal approval notes & audit comments from public/student view
   delete obj.approvalAuditTrail;
   delete obj.hodRemarks;
+  delete obj.adminOfficeRemarks;
   delete obj.hosRemarks;
   delete obj.dswRemarks;
+  delete obj.vcRemarks;
   delete obj.hodApproval;
+  delete obj.adminOfficeApproval;
   delete obj.hosApproval;
   delete obj.dswApproval;
+  delete obj.vcApproval;
   delete obj.rejectionReason;
   delete obj.revisionNotes;
   delete obj.submissionRemarks;
@@ -81,8 +89,28 @@ const notifyTargetLevelApprovers = async (
   level: ApprovalLevel,
   competition: ICompetition,
   title: string,
-  message: string
+  message: string,
+  remarks?: string
 ) => {
+  const proposalCode = competition.proposalCode || competition.code;
+  const dispatchWorkflowEmailsToUsers = async (users: Array<{ _id: any; email: string; name: string }>, actionRequired: string, emailType: string) => {
+    for (const u of users) {
+      if (!u.email) continue;
+      sendProposalWorkflowEmail({
+        to: u.email,
+        recipientUser: u._id,
+        recipientName: u.name,
+        proposalId: competition._id.toString(),
+        proposalCode,
+        proposalTitle: competition.title,
+        currentStatus: competition.status,
+        actionRequired,
+        remarks,
+        emailType,
+      }).catch(() => {});
+    }
+  };
+
   if (level === ApprovalLevel.HOD) {
     await notifyDepartmentHods(
       competition.organizingDepartment,
@@ -92,6 +120,20 @@ const notifyTargetLevelApprovers = async (
       '/hod/dashboard',
       'INFO'
     );
+    const hodQuery: Record<string, any> = { roles: UserRole.HOD, isActive: true };
+    if (competition.organizingDepartment) hodQuery.departmentId = competition.organizingDepartment;
+    const hods = await User.find(hodQuery).select('_id email name').lean();
+    await dispatchWorkflowEmailsToUsers(hods, 'HOD Department-Level Review Required', 'PROPOSAL_HOD_NOTIFICATION');
+  } else if (level === ApprovalLevel.ADMIN_OFFICE) {
+    await broadcastToRoles(
+      [UserRole.ADMIN_OFFICE],
+      title,
+      message,
+      '/admin-office/dashboard',
+      'INFO'
+    );
+    const adminOfficeUsers = await User.find({ roles: UserRole.ADMIN_OFFICE, isActive: true }).select('_id email name').lean();
+    await dispatchWorkflowEmailsToUsers(adminOfficeUsers, 'Administrative Office Scrutiny Required', 'PROPOSAL_ADMIN_OFFICE_NOTIFICATION');
   } else if (level === ApprovalLevel.HOS) {
     await notifySchoolHos(
       competition.organizingSchool,
@@ -102,12 +144,24 @@ const notifyTargetLevelApprovers = async (
     );
   } else if (level === ApprovalLevel.DSW) {
     await broadcastToRoles(
-      [UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN],
+      [UserRole.DSW_ADMIN],
       title,
       message,
       '/dsw/approval-queue',
       'INFO'
     );
+    const dswUsers = await User.find({ roles: UserRole.DSW_ADMIN, isActive: true }).select('_id email name').lean();
+    await dispatchWorkflowEmailsToUsers(dswUsers, 'DSW Student Welfare Review Required', 'PROPOSAL_DSW_NOTIFICATION');
+  } else if (level === ApprovalLevel.VC) {
+    await broadcastToRoles(
+      [UserRole.VICE_CHANCELLOR, UserRole.SUPER_ADMIN],
+      title,
+      message,
+      '/vc/dashboard',
+      'INFO'
+    );
+    const vcUsers = await User.find({ roles: { $in: [UserRole.VICE_CHANCELLOR, UserRole.SUPER_ADMIN] }, isActive: true }).select('_id email name').lean();
+    await dispatchWorkflowEmailsToUsers(vcUsers, 'Vice Chancellor Final Approval Required', 'PROPOSAL_VC_NOTIFICATION');
   }
 };
 
@@ -279,7 +333,9 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
   try {
     const roles = req.userRoles || [];
     const isStaff =
+      isVcRole(roles) ||
       isDswRole(roles) ||
+      isAdminOfficeRole(roles) ||
       isHosRole(roles) ||
       isHodRole(roles) ||
       roles.includes(UserRole.FACULTY) ||
@@ -308,7 +364,42 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
 
     const andConditions: any[] = [];
 
-    if (isDswRole(roles)) {
+    if (isVcRole(roles)) {
+      if (schoolId) andConditions.push({ organizingSchool: schoolId });
+      if (departmentId) andConditions.push({ organizingDepartment: departmentId });
+      if (queue === 'pending') {
+        andConditions.push({
+          $or: [
+            { currentApprovalLevel: ApprovalLevel.VC },
+            { status: CompetitionStatus.PENDING_VC_APPROVAL },
+          ],
+        });
+      } else {
+        // VC sees only proposals that reached VC stage or later (never proposals awaiting HOD/AdminOffice/DSW)
+        andConditions.push({
+          $or: [
+            { organizer: req.user!._id },
+            { currentApprovalLevel: ApprovalLevel.VC },
+            {
+              status: {
+                $in: [
+                  CompetitionStatus.PENDING_VC_APPROVAL,
+                  CompetitionStatus.FINAL_APPROVED,
+                  CompetitionStatus.RETURNED_BY_VC,
+                  CompetitionStatus.REJECTED_BY_VC,
+                  CompetitionStatus.APPROVED_BY_DSW,
+                  CompetitionStatus.PUBLISHED,
+                  CompetitionStatus.REGISTRATION_OPEN,
+                  CompetitionStatus.REGISTRATION_CLOSED,
+                  CompetitionStatus.IN_PROGRESS,
+                  CompetitionStatus.COMPLETED,
+                ],
+              },
+            },
+          ],
+        });
+      }
+    } else if (isDswRole(roles)) {
       if (schoolId) andConditions.push({ organizingSchool: schoolId });
       if (departmentId) andConditions.push({ organizingDepartment: departmentId });
       if (queue === 'pending') {
@@ -322,6 +413,42 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
                   CompetitionStatus.SUBMITTED,
                   CompetitionStatus.UNDER_REVIEW,
                   CompetitionStatus.RESUBMITTED,
+                ],
+              },
+            },
+          ],
+        });
+      }
+    } else if (isAdminOfficeRole(roles)) {
+      if (schoolId) andConditions.push({ organizingSchool: schoolId });
+      if (departmentId) andConditions.push({ organizingDepartment: departmentId });
+      if (queue === 'pending') {
+        andConditions.push({
+          $or: [
+            { currentApprovalLevel: ApprovalLevel.ADMIN_OFFICE },
+            { status: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL },
+          ],
+        });
+      } else {
+        // Admin Office sees proposals that passed HOD or later
+        andConditions.push({
+          $or: [
+            { organizer: req.user!._id },
+            { currentApprovalLevel: ApprovalLevel.ADMIN_OFFICE },
+            { 'adminOfficeApproval.approvedBy': { $exists: true } },
+            {
+              status: {
+                $in: [
+                  CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
+                  CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
+                  CompetitionStatus.REJECTED_BY_ADMIN_OFFICE,
+                  CompetitionStatus.PENDING_DSW_APPROVAL,
+                  CompetitionStatus.PENDING_VC_APPROVAL,
+                  CompetitionStatus.FINAL_APPROVED,
+                  CompetitionStatus.PUBLISHED,
+                  CompetitionStatus.REGISTRATION_OPEN,
+                  CompetitionStatus.REGISTRATION_CLOSED,
+                  CompetitionStatus.COMPLETED,
                 ],
               },
             },
@@ -435,8 +562,10 @@ router.get('/:id', authenticateOptional, async (req: AuthRequest, res: Response)
       .populate('facultyCoordinator', 'name email phone designation')
       .populate('centralCoordinator', 'name email phone designation')
       .populate('hodApproval.approvedBy', 'name email designation')
+      .populate('adminOfficeApproval.approvedBy', 'name email designation')
       .populate('hosApproval.approvedBy', 'name email designation')
       .populate('dswApproval.approvedBy', 'name email designation')
+      .populate('vcApproval.approvedBy', 'name email designation')
       .populate('approvalAuditTrail.user', 'name email roles designation');
 
     if (!competition) {
@@ -447,7 +576,9 @@ router.get('/:id', authenticateOptional, async (req: AuthRequest, res: Response)
     const roles = req.userRoles || [];
     const isStaffViewer =
       Boolean(req.user) &&
-      (isDswRole(roles) ||
+      (isVcRole(roles) ||
+        isDswRole(roles) ||
+        isAdminOfficeRole(roles) ||
         isHosRole(roles) ||
         isHodRole(roles) ||
         competition.organizer?._id?.toString() === req.user!._id.toString() ||
@@ -485,7 +616,15 @@ router.get('/:id', authenticateOptional, async (req: AuthRequest, res: Response)
 router.get('/:id/timeline', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const roles = req.userRoles || [];
-    if (!isDswRole(roles) && !isHosRole(roles) && !isHodRole(roles) && !roles.includes(UserRole.FACULTY) && !roles.includes(UserRole.CULTURAL_COORDINATOR)) {
+    if (
+      !isVcRole(roles) &&
+      !isDswRole(roles) &&
+      !isAdminOfficeRole(roles) &&
+      !isHosRole(roles) &&
+      !isHodRole(roles) &&
+      !roles.includes(UserRole.FACULTY) &&
+      !roles.includes(UserRole.CULTURAL_COORDINATOR)
+    ) {
       res.status(403).json({ success: false, message: 'Students cannot inspect internal approval history.' });
       return;
     }
@@ -802,6 +941,10 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response): Promis
       CompetitionStatus.DRAFT,
       CompetitionStatus.CHANGES_REQUESTED,
       CompetitionStatus.REVISION_REQUIRED,
+      CompetitionStatus.RETURNED_BY_HOD,
+      CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
+      CompetitionStatus.RETURNED_BY_DSW,
+      CompetitionStatus.RETURNED_BY_VC,
     ];
     if (!isDSW && !editableStatuses.includes(competition.status)) {
       res.status(400).json({
@@ -840,7 +983,14 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response): Promis
 
     const isResubmit =
       Boolean(req.body.resubmit) &&
-      [CompetitionStatus.CHANGES_REQUESTED, CompetitionStatus.REVISION_REQUIRED].includes(competition.status);
+      [
+        CompetitionStatus.CHANGES_REQUESTED,
+        CompetitionStatus.REVISION_REQUIRED,
+        CompetitionStatus.RETURNED_BY_HOD,
+        CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
+        CompetitionStatus.RETURNED_BY_DSW,
+        CompetitionStatus.RETURNED_BY_VC,
+      ].includes(competition.status);
 
     if (isResubmit) {
       const prevStatus = competition.status;
@@ -851,9 +1001,11 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response): Promis
 
       const statusByLevel: Record<ApprovalLevel, CompetitionStatus> = {
         [ApprovalLevel.HOD]: CompetitionStatus.PENDING_HOD_APPROVAL,
+        [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
         [ApprovalLevel.HOS]: CompetitionStatus.PENDING_HOS_APPROVAL,
         [ApprovalLevel.DSW]: CompetitionStatus.PENDING_DSW_APPROVAL,
-        [ApprovalLevel.NONE]: CompetitionStatus.APPROVED_BY_DSW,
+        [ApprovalLevel.VC]: CompetitionStatus.PENDING_VC_APPROVAL,
+        [ApprovalLevel.NONE]: CompetitionStatus.FINAL_APPROVED,
       };
 
       const nextStatus = statusByLevel[resumeLevel];
@@ -920,6 +1072,10 @@ router.post('/:id/submit', authenticate, async (req: AuthRequest, res: Response)
       CompetitionStatus.DRAFT,
       CompetitionStatus.CHANGES_REQUESTED,
       CompetitionStatus.REVISION_REQUIRED,
+      CompetitionStatus.RETURNED_BY_HOD,
+      CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
+      CompetitionStatus.RETURNED_BY_DSW,
+      CompetitionStatus.RETURNED_BY_VC,
     ];
     if (!submittable.includes(competition.status)) {
       res.status(400).json({
@@ -930,16 +1086,25 @@ router.post('/:id/submit', authenticate, async (req: AuthRequest, res: Response)
     }
 
     const previousStatus = competition.status;
-    const isResubmission = [CompetitionStatus.CHANGES_REQUESTED, CompetitionStatus.REVISION_REQUIRED].includes(previousStatus);
+    const isResubmission = [
+      CompetitionStatus.CHANGES_REQUESTED,
+      CompetitionStatus.REVISION_REQUIRED,
+      CompetitionStatus.RETURNED_BY_HOD,
+      CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
+      CompetitionStatus.RETURNED_BY_DSW,
+      CompetitionStatus.RETURNED_BY_VC,
+    ].includes(previousStatus);
 
     const route = getInitialSubmissionRoute(req.userRoles || []);
     const targetLevel = isResubmission && competition.returnedFromLevel ? competition.returnedFromLevel : route.level;
 
     const statusByLevel: Record<ApprovalLevel, CompetitionStatus> = {
       [ApprovalLevel.HOD]: CompetitionStatus.PENDING_HOD_APPROVAL,
+      [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
       [ApprovalLevel.HOS]: CompetitionStatus.PENDING_HOS_APPROVAL,
       [ApprovalLevel.DSW]: CompetitionStatus.PENDING_DSW_APPROVAL,
-      [ApprovalLevel.NONE]: CompetitionStatus.APPROVED_BY_DSW,
+      [ApprovalLevel.VC]: CompetitionStatus.PENDING_VC_APPROVAL,
+      [ApprovalLevel.NONE]: CompetitionStatus.FINAL_APPROVED,
     };
 
     const newStatus = statusByLevel[targetLevel];
@@ -998,7 +1163,7 @@ router.post('/:id/submit', authenticate, async (req: AuthRequest, res: Response)
 async function processLevelReview(
   req: AuthRequest,
   res: Response,
-  level: ApprovalLevel.HOD | ApprovalLevel.HOS | ApprovalLevel.DSW
+  level: ApprovalLevel.HOD | ApprovalLevel.ADMIN_OFFICE | ApprovalLevel.HOS | ApprovalLevel.DSW | ApprovalLevel.VC
 ): Promise<void> {
   try {
     const rawAction = req.body.action;
@@ -1028,8 +1193,8 @@ async function processLevelReview(
       return;
     }
 
-    // 1. Self-approval guard for HOD / HOS (or non-DSW)
-    if (level !== ApprovalLevel.DSW && competition.organizer.toString() === req.user!._id.toString()) {
+    // 1. Self-approval guard (no level other than VC final authority can approve their own proposal)
+    if (level !== ApprovalLevel.VC && competition.organizer.toString() === req.user!._id.toString()) {
       res.status(403).json({
         success: false,
         message: 'Authority violation: You cannot approve or review your own competition proposal.',
@@ -1071,28 +1236,45 @@ async function processLevelReview(
       }
     }
 
-    // 3. Stage / level guard (prevent bypassing hierarchy!)
+    // 3. Stage / level guard & strict sequential prerequisite validation (prevent bypassing!)
+    const creatorOrigin = competition.creatorRoleAtSubmission || 'FACULTY';
+    const hasHodApproval = Boolean(competition.hodApproval?.approvedBy) || ['HOD', 'HOS', 'ADMIN_OFFICE', 'DSW', 'VC'].includes(creatorOrigin);
+    const hasAdminOfficeApproval = Boolean(competition.adminOfficeApproval?.approvedBy) || ['ADMIN_OFFICE', 'DSW', 'VC'].includes(creatorOrigin);
+    const hasDswApproval = Boolean(competition.dswApproval?.approvedBy) || ['DSW', 'VC'].includes(creatorOrigin);
+
     const allowedAtLevel: Record<string, boolean> = {
       [ApprovalLevel.HOD]:
         competition.currentApprovalLevel === ApprovalLevel.HOD ||
         [CompetitionStatus.PENDING_HOD_APPROVAL, CompetitionStatus.SUBMITTED_TO_HOD].includes(competition.status),
+      [ApprovalLevel.ADMIN_OFFICE]:
+        hasHodApproval &&
+        (competition.currentApprovalLevel === ApprovalLevel.ADMIN_OFFICE ||
+          competition.status === CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL),
       [ApprovalLevel.HOS]:
         competition.currentApprovalLevel === ApprovalLevel.HOS ||
         competition.status === CompetitionStatus.PENDING_HOS_APPROVAL,
       [ApprovalLevel.DSW]:
-        competition.currentApprovalLevel === ApprovalLevel.DSW ||
-        [
-          CompetitionStatus.PENDING_DSW_APPROVAL,
-          CompetitionStatus.SUBMITTED,
-          CompetitionStatus.UNDER_REVIEW,
-          CompetitionStatus.RESUBMITTED,
-        ].includes(competition.status),
+        hasHodApproval &&
+        hasAdminOfficeApproval &&
+        (competition.currentApprovalLevel === ApprovalLevel.DSW ||
+          [
+            CompetitionStatus.PENDING_DSW_APPROVAL,
+            CompetitionStatus.SUBMITTED,
+            CompetitionStatus.UNDER_REVIEW,
+            CompetitionStatus.RESUBMITTED,
+          ].includes(competition.status)),
+      [ApprovalLevel.VC]:
+        hasHodApproval &&
+        hasAdminOfficeApproval &&
+        hasDswApproval &&
+        (competition.currentApprovalLevel === ApprovalLevel.VC ||
+          competition.status === CompetitionStatus.PENDING_VC_APPROVAL),
     };
 
     if (!allowedAtLevel[level]) {
       res.status(400).json({
         success: false,
-        message: `Proposal is currently at ${competition.currentApprovalLevel || competition.status} stage and cannot be reviewed at the ${level} level.`,
+        message: `Proposal is currently at ${competition.currentApprovalLevel || competition.status} stage and cannot bypass earlier approvals to be reviewed at ${level}.`,
       });
       return;
     }
@@ -1104,42 +1286,72 @@ async function processLevelReview(
 
     if (action === 'APPROVE') {
       if (level === ApprovalLevel.HOD) {
-        newStatus = CompetitionStatus.PENDING_HOS_APPROVAL;
-        nextLevel = ApprovalLevel.HOS;
+        newStatus = CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL;
+        nextLevel = ApprovalLevel.ADMIN_OFFICE;
         competition.hodApproval = {
           approvedBy: req.user!._id,
           approvedAt: new Date(),
           remarks: remarks || 'Approved by HOD',
         };
         competition.hodRemarks = remarks || 'Approved by HOD';
-      } else if (level === ApprovalLevel.HOS) {
+      } else if (level === ApprovalLevel.ADMIN_OFFICE) {
         newStatus = CompetitionStatus.PENDING_DSW_APPROVAL;
         nextLevel = ApprovalLevel.DSW;
+        competition.adminOfficeApproval = {
+          approvedBy: req.user!._id,
+          approvedAt: new Date(),
+          remarks: remarks || 'Approved by Administrative Office',
+        };
+        competition.adminOfficeRemarks = remarks || 'Approved by Administrative Office';
+      } else if (level === ApprovalLevel.HOS) {
+        newStatus = CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL;
+        nextLevel = ApprovalLevel.ADMIN_OFFICE;
         competition.hosApproval = {
           approvedBy: req.user!._id,
           approvedAt: new Date(),
           remarks: remarks || 'Approved by HOS',
         };
         competition.hosRemarks = remarks || 'Approved by HOS';
-      } else {
-        newStatus = CompetitionStatus.APPROVED_BY_DSW;
-        nextLevel = ApprovalLevel.NONE;
+      } else if (level === ApprovalLevel.DSW) {
+        newStatus = CompetitionStatus.PENDING_VC_APPROVAL;
+        nextLevel = ApprovalLevel.VC;
         competition.dswApproval = {
           approvedBy: req.user!._id,
           approvedAt: new Date(),
-          remarks: remarks || 'Final approval granted by DSW',
+          remarks: remarks || 'Approved by DSW',
         };
-        competition.dswRemarks = remarks || 'Final approval granted by DSW';
+        competition.dswRemarks = remarks || 'Approved by DSW';
         if (centralCoordinatorId) {
           competition.centralCoordinator = centralCoordinatorId;
         }
+      } else {
+        newStatus = CompetitionStatus.FINAL_APPROVED;
+        nextLevel = ApprovalLevel.NONE;
+        competition.vcApproval = {
+          approvedBy: req.user!._id,
+          approvedAt: new Date(),
+          remarks: remarks || 'Final approval granted by Vice Chancellor',
+        };
+        competition.vcRemarks = remarks || 'Final approval granted by Vice Chancellor';
       }
     } else if (action === 'REJECT') {
-      newStatus = CompetitionStatus.REJECTED;
+      const rejectStatusByLevel: Record<string, CompetitionStatus> = {
+        [ApprovalLevel.HOD]: CompetitionStatus.REJECTED_BY_HOD,
+        [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.REJECTED_BY_ADMIN_OFFICE,
+        [ApprovalLevel.DSW]: CompetitionStatus.REJECTED_BY_DSW,
+        [ApprovalLevel.VC]: CompetitionStatus.REJECTED_BY_VC,
+      };
+      newStatus = rejectStatusByLevel[level] || CompetitionStatus.REJECTED;
       nextLevel = ApprovalLevel.NONE;
       competition.rejectionReason = remarks;
     } else {
-      newStatus = CompetitionStatus.CHANGES_REQUESTED;
+      const returnStatusByLevel: Record<string, CompetitionStatus> = {
+        [ApprovalLevel.HOD]: CompetitionStatus.RETURNED_BY_HOD,
+        [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
+        [ApprovalLevel.DSW]: CompetitionStatus.RETURNED_BY_DSW,
+        [ApprovalLevel.VC]: CompetitionStatus.RETURNED_BY_VC,
+      };
+      newStatus = returnStatusByLevel[level] || CompetitionStatus.CHANGES_REQUESTED;
       nextLevel = ApprovalLevel.NONE;
       returnedFrom = level;
       competition.revisionNotes = remarks;
@@ -1191,11 +1403,35 @@ async function processLevelReview(
 
     await sendNotification({
       recipient: competition.organizer,
-      title: `Proposal ${action === 'APPROVE' ? 'Approved' : action === 'REJECT' ? 'Rejected' : 'Changes Requested'} (${level})`,
+      title: `Proposal ${action === 'APPROVE' ? 'Approved' : action === 'REJECT' ? 'Rejected' : 'Returned'} (${level})`,
       message: creatorMsg,
       type: action === 'APPROVE' ? 'SUCCESS' : action === 'REJECT' ? 'ALERT' : 'WARNING',
       actionUrl: `/competitions/${competition._id}`,
     });
+
+    // Send email notification to creator (non-blocking; failures logged to EmailLog)
+    const creatorUser = await User.findById(competition.organizer).select('email name').lean();
+    if (creatorUser?.email) {
+      sendProposalWorkflowEmail({
+        to: creatorUser.email,
+        recipientUser: competition.organizer,
+        recipientName: creatorUser.name,
+        proposalId: competition._id.toString(),
+        proposalCode: competition.proposalCode || competition.code,
+        proposalTitle: competition.title,
+        currentStatus: newStatus,
+        actionRequired:
+          action === 'APPROVE'
+            ? nextLevel !== ApprovalLevel.NONE
+              ? `Forwarded to ${nextLevel}`
+              : 'Final Approved by Vice Chancellor'
+            : action === 'REJECT'
+            ? `Rejected by ${level}`
+            : `Modifications Requested by ${level}`,
+        remarks,
+        emailType: `PROPOSAL_${level}_${action}`,
+      }).catch(() => {});
+    }
 
     // Notify Next Approver if forwarded
     if (action === 'APPROVE' && nextLevel !== ApprovalLevel.NONE) {
@@ -1203,24 +1439,25 @@ async function processLevelReview(
         nextLevel,
         competition,
         `Proposal Forwarded by ${level} for ${nextLevel} Approval`,
-        `"${competition.title}" (${competition.code}) was endorsed by ${level} and awaits your review.`
+        `"${competition.title}" (${competition.code}) was endorsed by ${level} and awaits your review.`,
+        remarks
       );
     }
 
-    // If DSW granted final approval, notify HOD & HOS as well
-    if (action === 'APPROVE' && level === ApprovalLevel.DSW) {
+    // If VC granted final approval, notify HOD, Admin Office & DSW
+    if (action === 'APPROVE' && level === ApprovalLevel.VC) {
       await notifyDepartmentHods(
         competition.organizingDepartment,
         competition.organizingSchool,
-        'Department Proposal Approved by DSW',
-        `"${competition.title}" has received final DSW approval.`,
+        'Department Proposal Final Approved by VC',
+        `"${competition.title}" has received final Vice Chancellor approval.`,
         `/competitions/${competition._id}`,
         'SUCCESS'
       );
-      await notifySchoolHos(
-        competition.organizingSchool,
-        'School Proposal Approved by DSW',
-        `"${competition.title}" has received final DSW approval.`,
+      await broadcastToRoles(
+        [UserRole.ADMIN_OFFICE, UserRole.DSW_ADMIN],
+        'Proposal Final Approved by Vice Chancellor',
+        `"${competition.title}" received FINAL APPROVAL from Vice Chancellor and is ready for publication.`,
         `/competitions/${competition._id}`,
         'SUCCESS'
       );
@@ -1259,27 +1496,43 @@ router.post(
   async (req: AuthRequest, res: Response) => processLevelReview(req, res, ApprovalLevel.HOS)
 );
 
-// POST /api/competitions/:id/dsw-review - DSW Final Review Endpoint
+// POST /api/competitions/:id/admin-office-review - Administrative Office Review Endpoint
+router.post(
+  '/:id/admin-office-review',
+  authenticate,
+  requireExactRoles(UserRole.ADMIN_OFFICE),
+  async (req: AuthRequest, res: Response) => processLevelReview(req, res, ApprovalLevel.ADMIN_OFFICE)
+);
+
+// POST /api/competitions/:id/dsw-review - DSW Review Endpoint (Strictly DSW_ADMIN)
 router.post(
   '/:id/dsw-review',
   authenticate,
-  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN),
+  requireExactRoles(UserRole.DSW_ADMIN),
   async (req: AuthRequest, res: Response) => processLevelReview(req, res, ApprovalLevel.DSW)
+);
+
+// POST /api/competitions/:id/vc-review - Vice Chancellor Final Review Endpoint
+router.post(
+  '/:id/vc-review',
+  authenticate,
+  requireExactRoles(UserRole.VICE_CHANCELLOR, UserRole.SUPER_ADMIN),
+  async (req: AuthRequest, res: Response) => processLevelReview(req, res, ApprovalLevel.VC)
 );
 
 // POST /api/competitions/:id/review - Backward-compatible DSW Review Endpoint
 router.post(
   '/:id/review',
   authenticate,
-  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN),
+  requireExactRoles(UserRole.DSW_ADMIN),
   async (req: AuthRequest, res: Response) => processLevelReview(req, res, ApprovalLevel.DSW)
 );
 
-// POST /api/competitions/:id/publish - DSW Publish & Schedule-Aware Registration Opening
+// POST /api/competitions/:id/publish - Publish Final Approved Competition
 router.post(
   '/:id/publish',
   authenticate,
-  requireRoles(UserRole.DSW_ADMIN, UserRole.SUPER_ADMIN),
+  requireRoles(UserRole.DSW_ADMIN, UserRole.VICE_CHANCELLOR, UserRole.SUPER_ADMIN),
   async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const competition = await Competition.findById(req.params.id);
@@ -1288,10 +1541,16 @@ router.post(
         return;
       }
 
-      if (![CompetitionStatus.APPROVED_BY_DSW, CompetitionStatus.APPROVED].includes(competition.status)) {
+      if (
+        ![
+          CompetitionStatus.FINAL_APPROVED,
+          CompetitionStatus.APPROVED_BY_DSW,
+          CompetitionStatus.APPROVED,
+        ].includes(competition.status)
+      ) {
         res.status(400).json({
           success: false,
-          message: `Only DSW-approved competitions can be published. Current status is ${competition.status}.`,
+          message: `Only Final Approved competitions can be published. Current status is ${competition.status}.`,
         });
         return;
       }
