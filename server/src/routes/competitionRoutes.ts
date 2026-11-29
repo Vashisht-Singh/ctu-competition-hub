@@ -15,6 +15,7 @@ import {
   isAdminOfficeRole,
   isHosRole,
   isHodRole,
+  isCulturalCoordRole,
 } from '../middleware/rbac.js';
 import { sendProposalWorkflowEmail } from '../services/emailService.js';
 import { User } from '../models/User.js';
@@ -36,6 +37,7 @@ import {
 } from '../services/notificationService.js';
 import {
   computeEffectiveStatus,
+  generateDynamicApprovalChain,
   getInitialSubmissionRoute,
   recordApprovalTransition,
   syncCompetitionWindowIfNeeded,
@@ -61,11 +63,13 @@ const sanitizeForStudentOrPublic = (compDoc: any) => {
 
   // Strip confidential internal approval notes & audit comments from public/student view
   delete obj.approvalAuditTrail;
+  delete obj.culturalRemarks;
   delete obj.hodRemarks;
   delete obj.adminOfficeRemarks;
   delete obj.hosRemarks;
   delete obj.dswRemarks;
   delete obj.vcRemarks;
+  delete obj.culturalApproval;
   delete obj.hodApproval;
   delete obj.adminOfficeApproval;
   delete obj.hosApproval;
@@ -111,7 +115,22 @@ const notifyTargetLevelApprovers = async (
     }
   };
 
-  if (level === ApprovalLevel.HOD) {
+  if (level === ApprovalLevel.CULTURAL) {
+    const culturalQuery: Record<string, any> = { roles: UserRole.CULTURAL_COORDINATOR, isActive: true };
+    if (competition.organizingSchool) culturalQuery.school = competition.organizingSchool;
+    let coords = await User.find(culturalQuery).select('_id email name').lean();
+    if (coords.length === 0) {
+      coords = await User.find({ roles: UserRole.CULTURAL_COORDINATOR, isActive: true }).select('_id email name').lean();
+    }
+    await broadcastToUsers(
+      coords.map((u) => u._id),
+      title,
+      message,
+      'INFO',
+      '/cultural/dashboard'
+    );
+    await dispatchWorkflowEmailsToUsers(coords, 'Cultural Coordinator Review Required', 'PROPOSAL_CULTURAL_NOTIFICATION');
+  } else if (level === ApprovalLevel.HOD) {
     await notifyDepartmentHods(
       competition.organizingDepartment,
       competition.organizingSchool,
@@ -237,6 +256,12 @@ router.get(
           ],
         },
       };
+
+      if (req.user?.isExternal) {
+        filter.scope = {
+          $in: [CompetitionScope.EXTERNAL_INTER_UNIVERSITY, CompetitionScope.OPEN],
+        };
+      }
 
       if (category) filter.category = category;
       if (search) {
@@ -497,6 +522,24 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
           ],
         });
       }
+    } else if (isCulturalCoordRole(roles)) {
+      const coordOr: any[] = [
+        { organizer: req.user!._id },
+        { currentApprovalLevel: ApprovalLevel.CULTURAL },
+        { status: CompetitionStatus.PENDING_CULTURAL_APPROVAL },
+      ];
+      if (req.user?.school) {
+        coordOr.push({ organizingSchool: req.user.school });
+      }
+      andConditions.push({ $or: coordOr });
+      if (queue === 'pending') {
+        andConditions.push({
+          $or: [
+            { currentApprovalLevel: ApprovalLevel.CULTURAL },
+            { status: CompetitionStatus.PENDING_CULTURAL_APPROVAL },
+          ],
+        });
+      }
     } else if (roles.includes(UserRole.JUDGE) && !roles.includes(UserRole.FACULTY)) {
       andConditions.push({ isPublished: true });
     } else {
@@ -561,6 +604,7 @@ router.get('/:id', authenticateOptional, async (req: AuthRequest, res: Response)
       .populate('organizer', 'name email phone designation roles department')
       .populate('facultyCoordinator', 'name email phone designation')
       .populate('centralCoordinator', 'name email phone designation')
+      .populate('culturalApproval.approvedBy', 'name email designation')
       .populate('hodApproval.approvedBy', 'name email designation')
       .populate('adminOfficeApproval.approvedBy', 'name email designation')
       .populate('hosApproval.approvedBy', 'name email designation')
@@ -581,6 +625,7 @@ router.get('/:id', authenticateOptional, async (req: AuthRequest, res: Response)
         isAdminOfficeRole(roles) ||
         isHosRole(roles) ||
         isHodRole(roles) ||
+        isCulturalCoordRole(roles) ||
         competition.organizer?._id?.toString() === req.user!._id.toString() ||
         competition.facultyCoordinator?._id?.toString() === req.user!._id.toString());
 
@@ -664,10 +709,12 @@ router.post(
     UserRole.FACULTY,
     UserRole.HOD,
     UserRole.HOS,
+    UserRole.ADMIN_OFFICE,
     UserRole.SCHOOL_COORDINATOR,
     UserRole.CULTURAL_COORDINATOR,
     UserRole.COMPETITION_ORGANIZER,
     UserRole.DSW_ADMIN,
+    UserRole.VICE_CHANCELLOR,
     UserRole.SUPER_ADMIN
   ),
   async (req: AuthRequest, res: Response): Promise<void> => {
@@ -763,9 +810,13 @@ router.post(
         if (matchedDept) resolvedDeptName = matchedDept.name;
       }
 
-      const route = getInitialSubmissionRoute(roles);
-      const initialStatus = submitForReview ? route.status : CompetitionStatus.DRAFT;
-      const initialLevel = submitForReview ? route.level : ApprovalLevel.NONE;
+      const dynamicChain = await generateDynamicApprovalChain({
+        roles,
+        schoolId: resolvedSchool,
+        departmentId: resolvedDeptId,
+      });
+      const initialStatus = submitForReview ? dynamicChain.firstStatus : CompetitionStatus.DRAFT;
+      const initialLevel = submitForReview ? dynamicChain.firstLevel : ApprovalLevel.NONE;
 
       const parsedBudget =
         typeof budgetProposal === 'object' && budgetProposal !== null
@@ -831,18 +882,24 @@ router.post(
           secondRunnerUp: '₹2,500 + Medal + Certificate',
         },
         sponsorshipInfo: sponsorshipInfo?.trim(),
-        creatorRoleAtSubmission: route.origin,
+        creatorRoleAtSubmission: dynamicChain.origin,
+        creatorDesignation: req.user?.designation || dynamicChain.origin,
+        approvalChain: submitForReview ? dynamicChain.chain : [],
+        currentStageIndex: 0,
+        currentAssignedApprover: submitForReview ? dynamicChain.firstApproverId : undefined,
+        revisionRound: 1,
+        finalDecision: submitForReview && dynamicChain.chain.length === 0 ? 'FINAL_APPROVED' : 'PENDING',
         currentApprovalLevel: initialLevel,
         returnedFromLevel: null,
         status: initialStatus,
         isPublished: false,
         submissionRemarks: submissionRemarks?.trim(),
-        dswApproval:
-          submitForReview && route.origin === 'DSW'
+        vcApproval:
+          submitForReview && dynamicChain.origin === 'VC'
             ? {
                 approvedBy: req.user!._id,
                 approvedAt: new Date(),
-                remarks: 'Created and approved directly by DSW',
+                remarks: 'Created and final approved directly by Vice Chancellor',
               }
             : undefined,
         approvalAuditTrail: [],
@@ -855,15 +912,15 @@ router.post(
         competition,
         approverId: req.user!._id,
         approverName: req.user!.name,
-        approverRole: route.origin,
-        approvalLevel: route.origin === 'DSW' ? ApprovalLevel.DSW : ApprovalLevel.NONE,
+        approverRole: dynamicChain.origin,
+        approvalLevel: dynamicChain.origin === 'VC' ? ApprovalLevel.VC : ApprovalLevel.NONE,
         decision: submitForReview ? 'SUBMITTED' : 'DRAFT_CREATED',
         previousStatus: CompetitionStatus.DRAFT,
         newStatus: initialStatus,
         comments: submitForReview
-          ? submissionRemarks || `Submitted by ${route.origin} (${req.user!.name})`
+          ? submissionRemarks || `Submitted by ${dynamicChain.origin} (${req.user!.name})`
           : 'Draft saved',
-        actionLabel: submitForReview ? `SUBMITTED_BY_${route.origin}` : 'DRAFT_CREATED',
+        actionLabel: submitForReview ? `SUBMITTED_BY_${dynamicChain.origin}` : 'DRAFT_CREATED',
         currentApprovalLevel: initialLevel,
         returnedFromLevel: null,
       });
@@ -885,7 +942,7 @@ router.post(
         action: 'CREATE_COMPETITION_PROPOSAL',
         resourceType: 'COMPETITION',
         resourceId: competition._id.toString(),
-        newState: { status: initialStatus, level: initialLevel, origin: route.origin },
+        newState: { status: initialStatus, level: initialLevel, origin: dynamicChain.origin },
         ipAddress: req.ip,
       });
 
@@ -908,8 +965,8 @@ router.post(
       res.status(201).json({
         success: true,
         message: submitForReview
-          ? route.origin === 'DSW'
-            ? 'Competition created and DSW-approved. Ready to publish!'
+          ? dynamicChain.origin === 'VC'
+            ? 'Competition created and Vice Chancellor approved. Ready to publish!'
             : `Proposal submitted and routed to ${initialLevel} for approval.`
           : 'Draft proposal saved successfully.',
         data: competition,
@@ -941,7 +998,9 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response): Promis
       CompetitionStatus.DRAFT,
       CompetitionStatus.CHANGES_REQUESTED,
       CompetitionStatus.REVISION_REQUIRED,
+      CompetitionStatus.RETURNED_BY_CULTURAL,
       CompetitionStatus.RETURNED_BY_HOD,
+      CompetitionStatus.RETURNED_BY_HOS,
       CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
       CompetitionStatus.RETURNED_BY_DSW,
       CompetitionStatus.RETURNED_BY_VC,
@@ -986,7 +1045,9 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response): Promis
       [
         CompetitionStatus.CHANGES_REQUESTED,
         CompetitionStatus.REVISION_REQUIRED,
+        CompetitionStatus.RETURNED_BY_CULTURAL,
         CompetitionStatus.RETURNED_BY_HOD,
+        CompetitionStatus.RETURNED_BY_HOS,
         CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
         CompetitionStatus.RETURNED_BY_DSW,
         CompetitionStatus.RETURNED_BY_VC,
@@ -994,23 +1055,21 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response): Promis
 
     if (isResubmit) {
       const prevStatus = competition.status;
-      // Resume at the level that requested modifications (unless material change explicitly resets)
-      const resumeLevel = req.body.materialScopeChange
-        ? getInitialSubmissionRoute(req.userRoles || []).level
-        : competition.returnedFromLevel || getInitialSubmissionRoute(req.userRoles || []).level;
+      // Section 7: Preserve previous approval history, revalidate, and restart approval sequence from the first required authority
+      const creatorUserDoc = await User.findById(competition.organizer).select('roles school departmentId designation').lean();
+      const dynamicChain = await generateDynamicApprovalChain({
+        roles: (creatorUserDoc?.roles as UserRole[]) || req.userRoles || [],
+        schoolId: competition.organizingSchool || creatorUserDoc?.school,
+        departmentId: competition.organizingDepartment || creatorUserDoc?.departmentId,
+      });
 
-      const statusByLevel: Record<ApprovalLevel, CompetitionStatus> = {
-        [ApprovalLevel.HOD]: CompetitionStatus.PENDING_HOD_APPROVAL,
-        [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
-        [ApprovalLevel.HOS]: CompetitionStatus.PENDING_HOS_APPROVAL,
-        [ApprovalLevel.DSW]: CompetitionStatus.PENDING_DSW_APPROVAL,
-        [ApprovalLevel.VC]: CompetitionStatus.PENDING_VC_APPROVAL,
-        [ApprovalLevel.NONE]: CompetitionStatus.FINAL_APPROVED,
-      };
-
-      const nextStatus = statusByLevel[resumeLevel];
-      competition.status = nextStatus;
-      competition.currentApprovalLevel = resumeLevel;
+      competition.approvalChain = dynamicChain.chain as any;
+      competition.currentStageIndex = 0;
+      competition.currentAssignedApprover = dynamicChain.firstApproverId;
+      competition.revisionRound = (competition.revisionRound || 1) + 1;
+      competition.finalDecision = dynamicChain.chain.length === 0 ? 'FINAL_APPROVED' : 'PENDING';
+      competition.status = dynamicChain.firstStatus;
+      competition.currentApprovalLevel = dynamicChain.firstLevel;
       competition.returnedFromLevel = null;
 
       await recordApprovalTransition({
@@ -1021,19 +1080,21 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response): Promis
         approvalLevel: ApprovalLevel.NONE,
         decision: 'RESUBMITTED',
         previousStatus: prevStatus,
-        newStatus: nextStatus,
-        comments: req.body.resubmissionNotes || 'Addressed requested modifications and resubmitted.',
-        actionLabel: `RESUBMITTED_TO_${resumeLevel}`,
-        currentApprovalLevel: resumeLevel,
+        newStatus: dynamicChain.firstStatus,
+        comments: req.body.resubmissionNotes || `Revision Round ${competition.revisionRound}: Addressed requested revisions and restarted approval chain from ${dynamicChain.firstLevel}.`,
+        actionLabel: `RESUBMITTED_TO_${dynamicChain.firstLevel}`,
+        currentApprovalLevel: dynamicChain.firstLevel,
         returnedFromLevel: null,
       });
 
-      await notifyTargetLevelApprovers(
-        resumeLevel,
-        competition,
-        `Resubmitted Proposal Awaiting ${resumeLevel} Review`,
-        `"${competition.title}" was updated by ${req.user!.name} and resubmitted for ${resumeLevel} review.`
-      );
+      if (dynamicChain.firstLevel !== ApprovalLevel.NONE) {
+        await notifyTargetLevelApprovers(
+          dynamicChain.firstLevel,
+          competition,
+          `Resubmitted Proposal Awaiting ${dynamicChain.firstLevel} Review`,
+          `"${competition.title}" was revised by ${req.user!.name} and restarted from ${dynamicChain.firstLevel}.`
+        );
+      }
     }
 
     await competition.save();
@@ -1072,7 +1133,9 @@ router.post('/:id/submit', authenticate, async (req: AuthRequest, res: Response)
       CompetitionStatus.DRAFT,
       CompetitionStatus.CHANGES_REQUESTED,
       CompetitionStatus.REVISION_REQUIRED,
+      CompetitionStatus.RETURNED_BY_CULTURAL,
       CompetitionStatus.RETURNED_BY_HOD,
+      CompetitionStatus.RETURNED_BY_HOS,
       CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
       CompetitionStatus.RETURNED_BY_DSW,
       CompetitionStatus.RETURNED_BY_VC,
@@ -1089,25 +1152,31 @@ router.post('/:id/submit', authenticate, async (req: AuthRequest, res: Response)
     const isResubmission = [
       CompetitionStatus.CHANGES_REQUESTED,
       CompetitionStatus.REVISION_REQUIRED,
+      CompetitionStatus.RETURNED_BY_CULTURAL,
       CompetitionStatus.RETURNED_BY_HOD,
+      CompetitionStatus.RETURNED_BY_HOS,
       CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
       CompetitionStatus.RETURNED_BY_DSW,
       CompetitionStatus.RETURNED_BY_VC,
     ].includes(previousStatus);
 
-    const route = getInitialSubmissionRoute(req.userRoles || []);
-    const targetLevel = isResubmission && competition.returnedFromLevel ? competition.returnedFromLevel : route.level;
+    const dynamicChain = await generateDynamicApprovalChain({
+      roles: req.userRoles || [],
+      schoolId: competition.organizingSchool,
+      departmentId: competition.organizingDepartment,
+    });
+    const targetLevel = dynamicChain.firstLevel;
+    const newStatus = dynamicChain.firstStatus;
 
-    const statusByLevel: Record<ApprovalLevel, CompetitionStatus> = {
-      [ApprovalLevel.HOD]: CompetitionStatus.PENDING_HOD_APPROVAL,
-      [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
-      [ApprovalLevel.HOS]: CompetitionStatus.PENDING_HOS_APPROVAL,
-      [ApprovalLevel.DSW]: CompetitionStatus.PENDING_DSW_APPROVAL,
-      [ApprovalLevel.VC]: CompetitionStatus.PENDING_VC_APPROVAL,
-      [ApprovalLevel.NONE]: CompetitionStatus.FINAL_APPROVED,
-    };
-
-    const newStatus = statusByLevel[targetLevel];
+    competition.creatorRoleAtSubmission = dynamicChain.origin;
+    competition.creatorDesignation = req.user?.designation || dynamicChain.origin;
+    competition.approvalChain = dynamicChain.chain as any;
+    competition.currentStageIndex = 0;
+    competition.currentAssignedApprover = dynamicChain.firstApproverId;
+    if (isResubmission) {
+      competition.revisionRound = (competition.revisionRound || 1) + 1;
+    }
+    competition.finalDecision = dynamicChain.chain.length === 0 ? 'FINAL_APPROVED' : 'PENDING';
     competition.status = newStatus;
     competition.currentApprovalLevel = targetLevel;
     competition.returnedFromLevel = null;
@@ -1117,8 +1186,8 @@ router.post('/:id/submit', authenticate, async (req: AuthRequest, res: Response)
       competition,
       approverId: req.user!._id,
       approverName: req.user!.name,
-      approverRole: route.origin,
-      approvalLevel: ApprovalLevel.NONE,
+      approverRole: dynamicChain.origin,
+      approvalLevel: dynamicChain.origin === 'VC' ? ApprovalLevel.VC : ApprovalLevel.NONE,
       decision: isResubmission ? 'RESUBMITTED' : 'SUBMITTED',
       previousStatus,
       newStatus,
@@ -1163,7 +1232,7 @@ router.post('/:id/submit', authenticate, async (req: AuthRequest, res: Response)
 async function processLevelReview(
   req: AuthRequest,
   res: Response,
-  level: ApprovalLevel.HOD | ApprovalLevel.ADMIN_OFFICE | ApprovalLevel.HOS | ApprovalLevel.DSW | ApprovalLevel.VC
+  level: ApprovalLevel.CULTURAL | ApprovalLevel.HOD | ApprovalLevel.HOS | ApprovalLevel.ADMIN_OFFICE | ApprovalLevel.DSW | ApprovalLevel.VC
 ): Promise<void> {
   try {
     const rawAction = req.body.action;
@@ -1203,7 +1272,19 @@ async function processLevelReview(
     }
 
     // 2. Organizational boundary guard
-    if (level === ApprovalLevel.HOD) {
+    if (level === ApprovalLevel.CULTURAL) {
+      if (
+        req.user?.school &&
+        competition.organizingSchool &&
+        req.user.school.toString() !== competition.organizingSchool.toString()
+      ) {
+        res.status(403).json({
+          success: false,
+          message: 'School scope violation: Cultural Coordinator can only review proposals for their assigned school.',
+        });
+        return;
+      }
+    } else if (level === ApprovalLevel.HOD) {
       const sameDeptId =
         req.user?.departmentId &&
         competition.organizingDepartment &&
@@ -1236,25 +1317,46 @@ async function processLevelReview(
       }
     }
 
-    // 3. Stage / level guard & strict sequential prerequisite validation (prevent bypassing!)
+    // 3. Stage / level guard & strict sequential validation against stored approvalChain
     const creatorOrigin = competition.creatorRoleAtSubmission || 'FACULTY';
+    const hasCulturalApproval = Boolean(competition.culturalApproval?.approvedBy) || ['CULTURAL', 'HOD', 'HOS', 'ADMIN_OFFICE', 'DSW', 'VC'].includes(creatorOrigin);
     const hasHodApproval = Boolean(competition.hodApproval?.approvedBy) || ['HOD', 'HOS', 'ADMIN_OFFICE', 'DSW', 'VC'].includes(creatorOrigin);
+    const hasHosApproval = Boolean(competition.hosApproval?.approvedBy) || ['HOS', 'ADMIN_OFFICE', 'DSW', 'VC'].includes(creatorOrigin);
     const hasAdminOfficeApproval = Boolean(competition.adminOfficeApproval?.approvedBy) || ['ADMIN_OFFICE', 'DSW', 'VC'].includes(creatorOrigin);
     const hasDswApproval = Boolean(competition.dswApproval?.approvedBy) || ['DSW', 'VC'].includes(creatorOrigin);
 
+    const hasChainSnapshot = Array.isArray(competition.approvalChain) && competition.approvalChain.length > 0;
+    const currentStageFromChain = hasChainSnapshot ? competition.approvalChain[competition.currentStageIndex || 0] : undefined;
+    const chainMatchesLevel = !hasChainSnapshot || (currentStageFromChain?.level === level && currentStageFromChain?.status === 'PENDING');
+
     const allowedAtLevel: Record<string, boolean> = {
+      [ApprovalLevel.CULTURAL]:
+        chainMatchesLevel &&
+        (competition.currentApprovalLevel === ApprovalLevel.CULTURAL ||
+          competition.status === CompetitionStatus.PENDING_CULTURAL_APPROVAL),
       [ApprovalLevel.HOD]:
-        competition.currentApprovalLevel === ApprovalLevel.HOD ||
-        [CompetitionStatus.PENDING_HOD_APPROVAL, CompetitionStatus.SUBMITTED_TO_HOD].includes(competition.status),
-      [ApprovalLevel.ADMIN_OFFICE]:
+        chainMatchesLevel &&
+        hasCulturalApproval &&
+        (competition.currentApprovalLevel === ApprovalLevel.HOD ||
+          [CompetitionStatus.PENDING_HOD_APPROVAL, CompetitionStatus.SUBMITTED_TO_HOD].includes(competition.status)),
+      [ApprovalLevel.HOS]:
+        chainMatchesLevel &&
+        hasCulturalApproval &&
         hasHodApproval &&
+        (competition.currentApprovalLevel === ApprovalLevel.HOS ||
+          competition.status === CompetitionStatus.PENDING_HOS_APPROVAL),
+      [ApprovalLevel.ADMIN_OFFICE]:
+        chainMatchesLevel &&
+        hasCulturalApproval &&
+        hasHodApproval &&
+        hasHosApproval &&
         (competition.currentApprovalLevel === ApprovalLevel.ADMIN_OFFICE ||
           competition.status === CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL),
-      [ApprovalLevel.HOS]:
-        competition.currentApprovalLevel === ApprovalLevel.HOS ||
-        competition.status === CompetitionStatus.PENDING_HOS_APPROVAL,
       [ApprovalLevel.DSW]:
+        chainMatchesLevel &&
+        hasCulturalApproval &&
         hasHodApproval &&
+        hasHosApproval &&
         hasAdminOfficeApproval &&
         (competition.currentApprovalLevel === ApprovalLevel.DSW ||
           [
@@ -1264,7 +1366,10 @@ async function processLevelReview(
             CompetitionStatus.RESUBMITTED,
           ].includes(competition.status)),
       [ApprovalLevel.VC]:
+        chainMatchesLevel &&
+        hasCulturalApproval &&
         hasHodApproval &&
+        hasHosApproval &&
         hasAdminOfficeApproval &&
         hasDswApproval &&
         (competition.currentApprovalLevel === ApprovalLevel.VC ||
@@ -1283,41 +1388,51 @@ async function processLevelReview(
     let newStatus: CompetitionStatus;
     let nextLevel: ApprovalLevel = ApprovalLevel.NONE;
     let returnedFrom: ApprovalLevel | null = null;
+    const now = new Date();
 
     if (action === 'APPROVE') {
-      if (level === ApprovalLevel.HOD) {
-        newStatus = CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL;
-        nextLevel = ApprovalLevel.ADMIN_OFFICE;
+      if (level === ApprovalLevel.CULTURAL) {
+        newStatus = CompetitionStatus.PENDING_HOD_APPROVAL;
+        nextLevel = ApprovalLevel.HOD;
+        competition.culturalApproval = {
+          approvedBy: req.user!._id,
+          approvedAt: now,
+          remarks: remarks || 'Endorsed by Cultural Coordinator',
+        };
+        competition.culturalRemarks = remarks || 'Endorsed by Cultural Coordinator';
+      } else if (level === ApprovalLevel.HOD) {
+        newStatus = CompetitionStatus.PENDING_HOS_APPROVAL;
+        nextLevel = ApprovalLevel.HOS;
         competition.hodApproval = {
           approvedBy: req.user!._id,
-          approvedAt: new Date(),
+          approvedAt: now,
           remarks: remarks || 'Approved by HOD',
         };
         competition.hodRemarks = remarks || 'Approved by HOD';
-      } else if (level === ApprovalLevel.ADMIN_OFFICE) {
-        newStatus = CompetitionStatus.PENDING_DSW_APPROVAL;
-        nextLevel = ApprovalLevel.DSW;
-        competition.adminOfficeApproval = {
-          approvedBy: req.user!._id,
-          approvedAt: new Date(),
-          remarks: remarks || 'Approved by Administrative Office',
-        };
-        competition.adminOfficeRemarks = remarks || 'Approved by Administrative Office';
       } else if (level === ApprovalLevel.HOS) {
         newStatus = CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL;
         nextLevel = ApprovalLevel.ADMIN_OFFICE;
         competition.hosApproval = {
           approvedBy: req.user!._id,
-          approvedAt: new Date(),
+          approvedAt: now,
           remarks: remarks || 'Approved by HOS',
         };
         competition.hosRemarks = remarks || 'Approved by HOS';
+      } else if (level === ApprovalLevel.ADMIN_OFFICE) {
+        newStatus = CompetitionStatus.PENDING_DSW_APPROVAL;
+        nextLevel = ApprovalLevel.DSW;
+        competition.adminOfficeApproval = {
+          approvedBy: req.user!._id,
+          approvedAt: now,
+          remarks: remarks || 'Approved by Administrative Office',
+        };
+        competition.adminOfficeRemarks = remarks || 'Approved by Administrative Office';
       } else if (level === ApprovalLevel.DSW) {
         newStatus = CompetitionStatus.PENDING_VC_APPROVAL;
         nextLevel = ApprovalLevel.VC;
         competition.dswApproval = {
           approvedBy: req.user!._id,
-          approvedAt: new Date(),
+          approvedAt: now,
           remarks: remarks || 'Approved by DSW',
         };
         competition.dswRemarks = remarks || 'Approved by DSW';
@@ -1325,18 +1440,23 @@ async function processLevelReview(
           competition.centralCoordinator = centralCoordinatorId;
         }
       } else {
-        newStatus = CompetitionStatus.FINAL_APPROVED;
         nextLevel = ApprovalLevel.NONE;
         competition.vcApproval = {
           approvedBy: req.user!._id,
-          approvedAt: new Date(),
+          approvedAt: now,
           remarks: remarks || 'Final approval granted by Vice Chancellor',
         };
         competition.vcRemarks = remarks || 'Final approval granted by Vice Chancellor';
+        competition.finalDecision = 'FINAL_APPROVED';
+        competition.isPublished = true;
+        competition.publishedAt = now;
+        newStatus = computeEffectiveStatus(competition);
       }
     } else if (action === 'REJECT') {
       const rejectStatusByLevel: Record<string, CompetitionStatus> = {
+        [ApprovalLevel.CULTURAL]: CompetitionStatus.REJECTED_BY_CULTURAL,
         [ApprovalLevel.HOD]: CompetitionStatus.REJECTED_BY_HOD,
+        [ApprovalLevel.HOS]: CompetitionStatus.REJECTED_BY_HOS,
         [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.REJECTED_BY_ADMIN_OFFICE,
         [ApprovalLevel.DSW]: CompetitionStatus.REJECTED_BY_DSW,
         [ApprovalLevel.VC]: CompetitionStatus.REJECTED_BY_VC,
@@ -1344,9 +1464,12 @@ async function processLevelReview(
       newStatus = rejectStatusByLevel[level] || CompetitionStatus.REJECTED;
       nextLevel = ApprovalLevel.NONE;
       competition.rejectionReason = remarks;
+      competition.finalDecision = 'REJECTED';
     } else {
       const returnStatusByLevel: Record<string, CompetitionStatus> = {
+        [ApprovalLevel.CULTURAL]: CompetitionStatus.RETURNED_BY_CULTURAL,
         [ApprovalLevel.HOD]: CompetitionStatus.RETURNED_BY_HOD,
+        [ApprovalLevel.HOS]: CompetitionStatus.RETURNED_BY_HOS,
         [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
         [ApprovalLevel.DSW]: CompetitionStatus.RETURNED_BY_DSW,
         [ApprovalLevel.VC]: CompetitionStatus.RETURNED_BY_VC,
@@ -1355,11 +1478,81 @@ async function processLevelReview(
       nextLevel = ApprovalLevel.NONE;
       returnedFrom = level;
       competition.revisionNotes = remarks;
+      competition.finalDecision = 'PENDING';
+    }
+
+    // Update dynamic approvalChain snapshot stages
+    let nextStageIndex = competition.currentStageIndex || 0;
+    let nextAssignedApprover: any = undefined;
+    if (hasChainSnapshot) {
+      const idx = competition.currentStageIndex || 0;
+      const stage = competition.approvalChain[idx];
+      if (stage && stage.level === level) {
+        stage.status = action === 'APPROVE' ? 'APPROVED' : action === 'REJECT' ? 'REJECTED' : 'REVISION_REQUESTED';
+        stage.decisionBy = req.user!._id as any;
+        stage.decisionByName = req.user!.name;
+        stage.decisionByDesignation = req.user?.designation || level;
+        stage.decisionAt = now;
+        stage.comments = remarks || stage.status;
+
+        if (action === 'APPROVE' && idx + 1 < competition.approvalChain.length) {
+          competition.approvalChain[idx + 1].status = 'PENDING';
+          nextStageIndex = idx + 1;
+          nextAssignedApprover = competition.approvalChain[idx + 1].assignedApproverId;
+        }
+      }
+    }
+
+    // Atomic concurrency-safe transition: prevents duplicate/simultaneous conflicting decisions
+    const atomicLock = await Competition.findOneAndUpdate(
+      {
+        _id: competition._id,
+        status: previousStatus,
+      },
+      {
+        $set: {
+          status: newStatus,
+          currentApprovalLevel: nextLevel,
+          returnedFromLevel: returnedFrom,
+          currentStageIndex: nextStageIndex,
+          currentAssignedApprover: nextAssignedApprover,
+          finalDecision: competition.finalDecision,
+          isPublished: competition.isPublished,
+          publishedAt: competition.publishedAt,
+          approvalChain: competition.approvalChain,
+          culturalApproval: competition.culturalApproval,
+          hodApproval: competition.hodApproval,
+          hosApproval: competition.hosApproval,
+          adminOfficeApproval: competition.adminOfficeApproval,
+          dswApproval: competition.dswApproval,
+          vcApproval: competition.vcApproval,
+          culturalRemarks: competition.culturalRemarks,
+          hodRemarks: competition.hodRemarks,
+          hosRemarks: competition.hosRemarks,
+          adminOfficeRemarks: competition.adminOfficeRemarks,
+          dswRemarks: competition.dswRemarks,
+          vcRemarks: competition.vcRemarks,
+          rejectionReason: competition.rejectionReason,
+          revisionNotes: competition.revisionNotes,
+          centralCoordinator: competition.centralCoordinator,
+        },
+      },
+      { new: true }
+    );
+
+    if (!atomicLock) {
+      res.status(409).json({
+        success: false,
+        message: 'Concurrency conflict: This approval stage has already been processed by another request.',
+      });
+      return;
     }
 
     competition.status = newStatus;
     competition.currentApprovalLevel = nextLevel;
     competition.returnedFromLevel = returnedFrom;
+    competition.currentStageIndex = nextStageIndex;
+    competition.currentAssignedApprover = nextAssignedApprover;
 
     await recordApprovalTransition({
       competition,
@@ -1479,6 +1672,14 @@ async function processLevelReview(
     res.status(500).json({ success: false, message: error.message });
   }
 }
+
+// POST /api/competitions/:id/cultural-review - Cultural Coordinator Review Endpoint
+router.post(
+  '/:id/cultural-review',
+  authenticate,
+  requireExactRoles(UserRole.CULTURAL_COORDINATOR),
+  async (req: AuthRequest, res: Response) => processLevelReview(req, res, ApprovalLevel.CULTURAL)
+);
 
 // POST /api/competitions/:id/hod-review - HOD Review Endpoint (Strictly HOD role)
 router.post(

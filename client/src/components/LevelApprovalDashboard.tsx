@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 
 interface LevelApprovalDashboardProps {
-  level: 'HOD' | 'ADMIN_OFFICE' | 'HOS' | 'VC';
+  level: 'CULTURAL' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'VC';
 }
 
 export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ level }) => {
@@ -31,18 +31,31 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
 
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'pending' | 'all' | 'monitoring'>('pending');
+  const [activeTab, setActiveTab] = useState<
+    'pending' | 'approvedByMe' | 'rejectedByMe' | 'returnedByMe' | 'pendingOthers' | 'all' | 'monitoring'
+  >('pending');
 
   const [selectedComp, setSelectedComp] = useState<Competition | null>(null);
   const [reviewAction, setReviewAction] = useState<'APPROVE' | 'CHANGES_REQUESTED' | 'REJECT'>('APPROVE');
   const [reviewRemarks, setReviewRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const isCultural = level === 'CULTURAL';
   const isHod = level === 'HOD';
   const isAdminOffice = level === 'ADMIN_OFFICE';
   const isVc = level === 'VC';
-  const nextLevel = isHod ? 'Administrative Office' : isAdminOffice ? 'DSW' : isVc ? 'Final Approved' : 'DSW';
-  const scopeTitle = isHod
+  const nextLevel = isCultural
+    ? 'HOD'
+    : isHod
+    ? 'HOS'
+    : isAdminOffice
+    ? 'DSW'
+    : isVc
+    ? 'Final Approved'
+    : 'Administrative Office';
+  const scopeTitle = isCultural
+    ? `Cultural Coordinator Dashboard — ${user?.school?.name || 'School'}`
+    : isHod
     ? `HOD Dashboard — ${user?.department || 'Department'}`
     : isAdminOffice
     ? 'Administrative Office Dashboard'
@@ -71,6 +84,12 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
   const pendingQueue = competitions.filter((c) => {
     const isCreator = c.organizer?._id === user?._id || c.organizer === user?._id;
     if (!isVc && isCreator) return false;
+    if (isCultural) {
+      return (
+        c.currentApprovalLevel === ApprovalLevel.CULTURAL ||
+        c.status === CompetitionStatus.PENDING_CULTURAL_APPROVAL
+      );
+    }
     if (isHod) {
       return (
         c.currentApprovalLevel === ApprovalLevel.HOD ||
@@ -147,7 +166,9 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
     setSubmitting(true);
     try {
       const payload = { action: reviewAction, remarks: reviewRemarks };
-      const res = isHod
+      const res = isCultural
+        ? await api.culturalReviewCompetition(selectedComp._id, payload)
+        : isHod
         ? await api.hodReviewCompetition(selectedComp._id, payload)
         : isAdminOffice
         ? await api.adminOfficeReviewCompetition(selectedComp._id, payload)
@@ -169,7 +190,61 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
     }
   };
 
-  const listToDisplay = activeTab === 'pending' ? pendingQueue : competitions;
+  const handlePublish = async (comp: Competition) => {
+    try {
+      const res = await api.publishCompetition(comp._id);
+      if (res.success) {
+        showToast('Competition published and opened for student registration!', 'success');
+        loadData();
+      } else {
+        showToast(res.message || 'Publishing failed', 'error');
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Publishing failed', 'error');
+    }
+  };
+
+  const approvedByMeQueue = competitions.filter((c) => {
+    const chainMatch = c.approvalChain?.some(
+      (s) => s.level === level && s.status === 'APPROVED' && (s.decisionBy === user?._id || !s.decisionBy)
+    );
+    const auditMatch = c.approvalAuditTrail?.some(
+      (a) => a.action === `${level}_APPROVE` && (a.user?._id === user?._id || a.user === user?._id || a.role === level)
+    );
+    return Boolean(chainMatch || auditMatch);
+  });
+
+  const rejectedByMeQueue = competitions.filter((c) => {
+    const chainMatch = c.approvalChain?.some((s) => s.level === level && s.status === 'REJECTED');
+    const auditMatch = c.approvalAuditTrail?.some((a) => a.action === `${level}_REJECT`);
+    return Boolean(chainMatch || auditMatch);
+  });
+
+  const returnedByMeQueue = competitions.filter((c) => {
+    const chainMatch = c.approvalChain?.some((s) => s.level === level && s.status === 'REVISION_REQUESTED');
+    const auditMatch = c.approvalAuditTrail?.some((a) => a.action === `${level}_CHANGES_REQUESTED`);
+    return Boolean(chainMatch || auditMatch);
+  });
+
+  const pendingOthersQueue = competitions.filter(
+    (c) =>
+      c.currentApprovalLevel &&
+      c.currentApprovalLevel !== ApprovalLevel.NONE &&
+      c.currentApprovalLevel !== level
+  );
+
+  const listToDisplay =
+    activeTab === 'pending'
+      ? pendingQueue
+      : activeTab === 'approvedByMe'
+      ? approvedByMeQueue
+      : activeTab === 'rejectedByMe'
+      ? rejectedByMeQueue
+      : activeTab === 'returnedByMe'
+      ? returnedByMeQueue
+      : activeTab === 'pendingOthers'
+      ? pendingOthersQueue
+      : competitions;
 
   return (
     <div className="space-y-6">
@@ -183,13 +258,15 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            {isHod
-              ? `Review faculty proposals from ${user?.department || 'your department'}, approve & forward to Administrative Office.`
+            {isCultural
+              ? 'Stage 2: Review Faculty proposals for cultural & student alignment before forwarding to HOD.'
+              : isHod
+              ? `Stage 3: Review proposals from ${user?.department || 'your department'}, approve & forward to HOS.`
               : isAdminOffice
-              ? 'Verify administrative compliance, supporting documents, and budget details before forwarding to DSW.'
+              ? 'Stage 5: Verify administrative compliance, supporting documents, and budget details before forwarding to DSW.'
               : isVc
-              ? 'Final university approval authority for proposals endorsed by HOD, Administrative Office, and DSW.'
-              : `Review proposals across ${user?.school?.name || 'your school'} and monitor school registrations.`}
+              ? 'Stage 7: Final university approval authority for proposals endorsed by Cultural Coordinator, HOD, HOS, Admin Office, and DSW.'
+              : `Stage 4: Review HOD-endorsed proposals across ${user?.school?.name || 'your school'} and forward to Administrative Office.`}
           </p>
         </div>
 
@@ -198,7 +275,7 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/20"
         >
           <PlusCircle className="w-4 h-4" />
-          <span>{isHod ? 'Propose (Routes to HOS)' : 'Propose (Routes to DSW)'}</span>
+          <span>{`Propose (Routes to ${nextLevel})`}</span>
         </Link>
       </div>
 
@@ -212,7 +289,7 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
           color="amber"
         />
         <StatCard
-          title={isHod ? 'Department Proposals' : 'School Proposals'}
+          title={isHod ? 'Department Proposals' : isAdminOffice || isVc ? 'University Proposals' : 'School Proposals'}
           value={competitions.length}
           subtitle="Total in scope"
           icon={Building2}
@@ -235,40 +312,26 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-        <button
-          onClick={() => setActiveTab('pending')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
-            activeTab === 'pending'
-              ? 'bg-amber-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <CheckSquare className="w-3.5 h-3.5" />
-          <span>Pending {level} Queue ({pendingQueue.length})</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('all')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
-            activeTab === 'all'
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <Building2 className="w-3.5 h-3.5" />
-          <span>{isHod ? 'All Department Proposals' : 'All School Proposals'} ({competitions.length})</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('monitoring')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
-            activeTab === 'monitoring'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <BarChart3 className="w-3.5 h-3.5" />
-          <span>Registration Monitoring</span>
-        </button>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
+        {[
+          { id: 'pending', label: `Awaiting My Approval (${pendingQueue.length})`, activeCls: 'bg-amber-600 text-white shadow-sm' },
+          { id: 'approvedByMe', label: `Approved by Me (${approvedByMeQueue.length})`, activeCls: 'bg-emerald-600 text-white shadow-sm' },
+          { id: 'rejectedByMe', label: `Rejected (${rejectedByMeQueue.length})`, activeCls: 'bg-rose-600 text-white shadow-sm' },
+          { id: 'returnedByMe', label: `Returned (${returnedByMeQueue.length})`, activeCls: 'bg-blue-600 text-white shadow-sm' },
+          { id: 'pendingOthers', label: `Pending at Others (${pendingOthersQueue.length})`, activeCls: 'bg-indigo-600 text-white shadow-sm' },
+          { id: 'all', label: `All History (${competitions.length})`, activeCls: 'bg-slate-900 text-white shadow-sm' },
+          { id: 'monitoring', label: 'Registration Monitoring', activeCls: 'bg-teal-600 text-white shadow-sm' },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id as any)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+              activeTab === tab.id ? tab.activeCls : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <span>{tab.label}</span>
+          </button>
+        ))}
       </div>
 
       {/* Tab Content */}
@@ -292,10 +355,20 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
               {listToDisplay.map((comp) => {
                 const isCreator = comp.organizer?._id === user?._id || comp.organizer === user?._id;
                 const canReviewThis =
-                  !isCreator &&
-                  (isHod
+                  (isVc || !isCreator) &&
+                  (isCultural
+                    ? comp.currentApprovalLevel === ApprovalLevel.CULTURAL ||
+                      comp.status === CompetitionStatus.PENDING_CULTURAL_APPROVAL
+                    : isHod
                     ? comp.currentApprovalLevel === ApprovalLevel.HOD ||
-                      comp.status === CompetitionStatus.PENDING_HOD_APPROVAL
+                      comp.status === CompetitionStatus.PENDING_HOD_APPROVAL ||
+                      comp.status === CompetitionStatus.SUBMITTED_TO_HOD
+                    : isAdminOffice
+                    ? comp.currentApprovalLevel === ApprovalLevel.ADMIN_OFFICE ||
+                      comp.status === CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL
+                    : isVc
+                    ? comp.currentApprovalLevel === ApprovalLevel.VC ||
+                      comp.status === CompetitionStatus.PENDING_VC_APPROVAL
                     : comp.currentApprovalLevel === ApprovalLevel.HOS ||
                       comp.status === CompetitionStatus.PENDING_HOS_APPROVAL);
 
@@ -340,9 +413,17 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
                       </Link>
 
                       {isCreator &&
-                        [CompetitionStatus.DRAFT, CompetitionStatus.CHANGES_REQUESTED, CompetitionStatus.REVISION_REQUIRED].includes(
-                          comp.status
-                        ) && (
+                        [
+                          CompetitionStatus.DRAFT,
+                          CompetitionStatus.CHANGES_REQUESTED,
+                          CompetitionStatus.REVISION_REQUIRED,
+                          CompetitionStatus.RETURNED_BY_CULTURAL,
+                          CompetitionStatus.RETURNED_BY_HOD,
+                          CompetitionStatus.RETURNED_BY_HOS,
+                          CompetitionStatus.RETURNED_BY_ADMIN_OFFICE,
+                          CompetitionStatus.RETURNED_BY_DSW,
+                          CompetitionStatus.RETURNED_BY_VC,
+                        ].includes(comp.status) && (
                           <Link
                             to={`/competitions/create?edit=${comp._id}`}
                             className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
@@ -350,6 +431,16 @@ export const LevelApprovalDashboard: React.FC<LevelApprovalDashboardProps> = ({ 
                             Edit & Resubmit
                           </Link>
                         )}
+
+                      {isVc && comp.status === CompetitionStatus.FINAL_APPROVED && !comp.isPublished && (
+                        <button
+                          onClick={() => handlePublish(comp)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Publish to Students</span>
+                        </button>
+                      )}
 
                       {canReviewThis && (
                         <>

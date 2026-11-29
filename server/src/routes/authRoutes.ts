@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
+import { School } from '../models/School.js';
 import { ENV } from '../config/env.js';
 import { authenticateAllowOnboarding, AuthRequest } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
@@ -57,6 +58,10 @@ function sanitizeUserResponse(user: any) {
     emailVerified: Boolean(user.emailVerified),
     mustChangePassword: Boolean(user.mustChangePassword),
     accountActivated: Boolean(user.accountActivated),
+    isExternal: Boolean(user.isExternal),
+    externalUniversity: user.externalUniversity,
+    externalCity: user.externalCity,
+    externalState: user.externalState,
     isActive: Boolean(user.isActive),
   };
 }
@@ -206,13 +211,212 @@ router.post('/login', authRateLimiter, async (req: Request, res: Response): Prom
   }
 });
 
-// POST /api/auth/register - Public self-registration is DISABLED (Module 1.1)
+// POST /api/auth/register - Public employee/general registration is DISABLED (Module 1.1)
 router.post('/register', async (_req: Request, res: Response): Promise<void> => {
   res.status(403).json({
     success: false,
     message:
-      'Open public registration is disabled. Only university employees imported by the Technical System Administrator can activate their accounts using their Employee ID.',
+      'Open public registration is disabled. University employees must activate via Employee ID, and external All-India participants must use /api/auth/external-participant/register.',
   });
+});
+
+// POST /api/auth/external-participant/register - Controlled External / All-India Inter-University Participant Registration with Email OTP
+router.post('/external-participant/register', otpRateLimiter, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { name, email, password, universityName, city, state, programme, registrationNumber, phone } = req.body;
+
+    if (!name || !email || !password || !universityName) {
+      res.status(400).json({
+        success: false,
+        message: 'Full name, email, password, and university/college name are required.',
+      });
+      return;
+    }
+
+    const emailNormalized = email.toString().toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalized)) {
+      res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+      return;
+    }
+
+    const strengthError = validatePasswordStrength(password);
+    if (strengthError) {
+      res.status(400).json({ success: false, message: strengthError });
+      return;
+    }
+
+    const existing = await User.findOne({ email: emailNormalized });
+    if (existing) {
+      res.status(409).json({
+        success: false,
+        message: 'An account with this email already exists. Please sign in or reset your password.',
+      });
+      return;
+    }
+
+    // Strictly force STUDENT participant role + isExternal=true (cannot gain employee/approver privileges)
+    const user = new User({
+      name: name.toString().trim(),
+      email: emailNormalized,
+      password,
+      roles: [UserRole.STUDENT],
+      programme: programme?.toString().trim(),
+      registrationNumber: registrationNumber?.toString().trim(),
+      phone: phone?.toString().trim(),
+      isExternal: true,
+      externalUniversity: universityName.toString().trim(),
+      externalCity: city?.toString().trim(),
+      externalState: state?.toString().trim(),
+      emailVerified: false,
+      mustChangePassword: false,
+      accountActivated: false,
+      isActive: true,
+    });
+    await user.save();
+
+    const otpResult = await issueEmailOtp({
+      userId: user._id,
+      email: user.email,
+      employeeName: user.name,
+      purpose: 'ACCOUNT_ACTIVATION',
+      enforceCooldown: false,
+    });
+
+    if (!otpResult.delivered) {
+      res.status(502).json({
+        success: false,
+        message: otpResult.message,
+      });
+      return;
+    }
+
+    await logAudit({
+      user: user._id,
+      userName: user.name,
+      role: UserRole.STUDENT,
+      action: 'EXTERNAL_PARTICIPANT_REGISTERED',
+      resourceType: 'USER',
+      resourceId: user._id.toString(),
+      remarks: `External participant from ${user.externalUniversity}`,
+      ipAddress: req.ip,
+    });
+
+    const tokens = generateTokens(user);
+    res.status(201).json({
+      success: true,
+      message: otpResult.message,
+      data: {
+        maskedEmail: otpResult.maskedEmail,
+        user: sanitizeUserResponse(user),
+        ...tokens,
+        ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// POST /api/auth/internal-student/register - Internal CT University Student Registration with Email OTP
+router.post('/internal-student/register', otpRateLimiter, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { name, email, password, schoolId, department, programme, semester, registrationNumber, phone } = req.body;
+
+    if (!name || !email || !password || !schoolId || !registrationNumber) {
+      res.status(400).json({
+        success: false,
+        message: 'Full name, email, password, school, and registration number are required.',
+      });
+      return;
+    }
+
+    const emailNormalized = email.toString().toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalized)) {
+      res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+      return;
+    }
+
+    const strengthError = validatePasswordStrength(password);
+    if (strengthError) {
+      res.status(400).json({ success: false, message: strengthError });
+      return;
+    }
+
+    const school = await School.findById(schoolId);
+    if (!school) {
+      res.status(400).json({ success: false, message: 'Invalid CTU school selected.' });
+      return;
+    }
+
+    const existing = await User.findOne({ email: emailNormalized });
+    if (existing) {
+      res.status(409).json({
+        success: false,
+        message: 'An account with this email already exists. Please sign in or reset your password.',
+      });
+      return;
+    }
+
+    const user = new User({
+      name: name.toString().trim(),
+      email: emailNormalized,
+      password,
+      roles: [UserRole.STUDENT],
+      school: school._id,
+      department: department?.toString().trim(),
+      programme: programme?.toString().trim(),
+      semester: semester ? Number(semester) : 1,
+      registrationNumber: registrationNumber.toString().trim(),
+      phone: phone?.toString().trim(),
+      isExternal: false,
+      emailVerified: false,
+      mustChangePassword: false,
+      accountActivated: false,
+      isActive: true,
+    });
+    await user.save();
+
+    const otpResult = await issueEmailOtp({
+      userId: user._id,
+      email: user.email,
+      employeeName: user.name,
+      purpose: 'ACCOUNT_ACTIVATION',
+      enforceCooldown: false,
+    });
+
+    if (!otpResult.delivered) {
+      res.status(502).json({
+        success: false,
+        message: otpResult.message,
+      });
+      return;
+    }
+
+    await logAudit({
+      user: user._id,
+      userName: user.name,
+      role: UserRole.STUDENT,
+      action: 'INTERNAL_STUDENT_REGISTERED',
+      resourceType: 'USER',
+      resourceId: user._id.toString(),
+      remarks: `CTU internal student (${user.registrationNumber})`,
+      ipAddress: req.ip,
+    });
+
+    const tokens = generateTokens(user);
+    res.status(201).json({
+      success: true,
+      message: otpResult.message,
+      data: {
+        maskedEmail: otpResult.maskedEmail,
+        user: sanitizeUserResponse(user),
+        ...tokens,
+        ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
 });
 
 // POST /api/auth/activate/verify-credentials - Step 1 of employee activation
@@ -603,9 +807,25 @@ router.post('/demo-switch', async (req: Request, res: Response): Promise<void> =
       return;
     }
 
-    const user = await User.findOne({ roles: role, isActive: true, emailVerified: true, mustChangePassword: false })
+    let user = await User.findOne({
+      'roles.0': role,
+      isActive: true,
+      emailVerified: { $ne: false },
+      mustChangePassword: { $ne: true },
+    })
       .populate('school')
       .populate('departmentId');
+
+    if (!user) {
+      user = await User.findOne({
+        roles: role,
+        isActive: true,
+        emailVerified: { $ne: false },
+        mustChangePassword: { $ne: true },
+      })
+        .populate('school')
+        .populate('departmentId');
+    }
     if (!user) {
       res.status(404).json({ success: false, message: `No active user found for role ${role}.` });
       return;

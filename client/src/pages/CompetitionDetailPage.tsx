@@ -518,6 +518,9 @@ export const CompetitionDetailPage: React.FC = () => {
               currentStatus={competition.status}
               currentLevel={competition.currentApprovalLevel}
               creatorRole={competition.creatorRoleAtSubmission}
+              creatorName={competition.organizer?.name}
+              creatorDesignation={competition.creatorDesignation || competition.organizer?.designation}
+              approvalChain={competition.approvalChain || []}
               entries={competition.approvalAuditTrail || []}
             />
           )}

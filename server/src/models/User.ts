@@ -25,6 +25,10 @@ export interface IUser extends Document {
   lockUntil?: Date;
   importedBy?: mongoose.Types.ObjectId;
   importedAt?: Date;
+  isExternal: boolean;
+  externalUniversity?: string;
+  externalCity?: string;
+  externalState?: string;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -61,6 +65,10 @@ const UserSchema = new Schema<IUser>(
     lockUntil: { type: Date },
     importedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     importedAt: { type: Date },
+    isExternal: { type: Boolean, default: false, index: true },
+    externalUniversity: { type: String, trim: true },
+    externalCity: { type: String, trim: true },
+    externalState: { type: String, trim: true },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

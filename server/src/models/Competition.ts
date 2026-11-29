@@ -31,6 +31,20 @@ export interface IApprovalAuditRecord {
   timestamp: Date;
 }
 
+export interface IApprovalStageSnapshot {
+  order: number;
+  level: ApprovalLevel;
+  label: string;
+  status: 'PENDING' | 'LOCKED' | 'APPROVED' | 'REJECTED' | 'REVISION_REQUESTED';
+  assignedApproverId?: mongoose.Types.ObjectId;
+  assignedApproverName?: string;
+  decisionBy?: mongoose.Types.ObjectId;
+  decisionByName?: string;
+  decisionByDesignation?: string;
+  decisionAt?: Date;
+  comments?: string;
+}
+
 export interface ICompetition extends Document {
   title: string;
   code: string;
@@ -103,9 +117,16 @@ export interface ICompetition extends Document {
   // Status & Approval Hierarchy
   proposalId?: mongoose.Types.ObjectId;
   proposalCode?: string;
-  creatorRoleAtSubmission?: 'FACULTY' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
+  creatorRoleAtSubmission?: 'FACULTY' | 'CULTURAL' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
+  creatorDesignation?: string;
+  approvalChain: IApprovalStageSnapshot[];
+  currentStageIndex: number;
+  currentAssignedApprover?: mongoose.Types.ObjectId;
+  revisionRound: number;
+  finalDecision: 'PENDING' | 'FINAL_APPROVED' | 'REJECTED';
   currentApprovalLevel: ApprovalLevel;
   returnedFromLevel?: ApprovalLevel | null;
+  culturalApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
   hodApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
   adminOfficeApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
   hosApproval?: { approvedBy?: mongoose.Types.ObjectId; approvedAt?: Date; remarks?: string };
@@ -115,6 +136,7 @@ export interface ICompetition extends Document {
   isPublished: boolean;
   publishedAt?: Date;
   submissionRemarks?: string;
+  culturalRemarks?: string;
   hodRemarks?: string;
   adminOfficeRemarks?: string;
   hosRemarks?: string;
@@ -228,7 +250,35 @@ const CompetitionSchema = new Schema<ICompetition>(
     proposalCode: { type: String, trim: true },
     creatorRoleAtSubmission: {
       type: String,
-      enum: ['FACULTY', 'HOD', 'HOS', 'ADMIN_OFFICE', 'DSW', 'VC'],
+      enum: ['FACULTY', 'CULTURAL', 'HOD', 'HOS', 'ADMIN_OFFICE', 'DSW', 'VC'],
+    },
+    creatorDesignation: { type: String, trim: true },
+    approvalChain: [
+      {
+        order: { type: Number, required: true },
+        level: { type: String, enum: Object.values(ApprovalLevel), required: true },
+        label: { type: String, required: true },
+        status: {
+          type: String,
+          enum: ['PENDING', 'LOCKED', 'APPROVED', 'REJECTED', 'REVISION_REQUESTED'],
+          default: 'LOCKED',
+        },
+        assignedApproverId: { type: Schema.Types.ObjectId, ref: 'User' },
+        assignedApproverName: { type: String, trim: true },
+        decisionBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        decisionByName: { type: String, trim: true },
+        decisionByDesignation: { type: String, trim: true },
+        decisionAt: { type: Date },
+        comments: { type: String, trim: true },
+      },
+    ],
+    currentStageIndex: { type: Number, default: 0 },
+    currentAssignedApprover: { type: Schema.Types.ObjectId, ref: 'User' },
+    revisionRound: { type: Number, default: 1 },
+    finalDecision: {
+      type: String,
+      enum: ['PENDING', 'FINAL_APPROVED', 'REJECTED'],
+      default: 'PENDING',
     },
     currentApprovalLevel: {
       type: String,
@@ -240,6 +290,11 @@ const CompetitionSchema = new Schema<ICompetition>(
       type: String,
       enum: [...Object.values(ApprovalLevel), null],
       default: null,
+    },
+    culturalApproval: {
+      approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      approvedAt: { type: Date },
+      remarks: { type: String, trim: true },
     },
     hodApproval: {
       approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
@@ -275,6 +330,7 @@ const CompetitionSchema = new Schema<ICompetition>(
     isPublished: { type: Boolean, default: false, index: true },
     publishedAt: { type: Date },
     submissionRemarks: { type: String, trim: true },
+    culturalRemarks: { type: String, trim: true },
     hodRemarks: { type: String, trim: true },
     adminOfficeRemarks: { type: String, trim: true },
     hosRemarks: { type: String, trim: true },

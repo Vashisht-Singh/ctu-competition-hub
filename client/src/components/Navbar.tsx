@@ -26,8 +26,14 @@ export const Navbar: React.FC = () => {
 
   const getDashboardPath = () => {
     if (!user) return '/login';
-    if (user.roles.includes(UserRole.DSW_ADMIN) || user.roles.includes(UserRole.SUPER_ADMIN)) {
+    if (user.roles.includes(UserRole.TECH_ADMIN)) {
+      return '/tech-admin/dashboard';
+    } else if (user.roles.includes(UserRole.VICE_CHANCELLOR) || user.roles.includes(UserRole.SUPER_ADMIN)) {
+      return '/vc/dashboard';
+    } else if (user.roles.includes(UserRole.DSW_ADMIN)) {
       return '/dsw/dashboard';
+    } else if (user.roles.includes(UserRole.ADMIN_OFFICE)) {
+      return '/admin-office/dashboard';
     } else if (user.roles.includes(UserRole.HOS) || user.roles.includes(UserRole.SCHOOL_COORDINATOR)) {
       return '/hos/dashboard';
     } else if (user.roles.includes(UserRole.HOD)) {
@@ -47,10 +53,15 @@ export const Navbar: React.FC = () => {
     setShowRoleMenu(false);
     const result = await switchRole(role);
     if (result.success) {
-      showToast(`Switched to ${role.replace('_', ' ')}!`, 'success');
-      // Navigate to appropriate role dashboard
-      if (role === UserRole.DSW_ADMIN || role === UserRole.SUPER_ADMIN) {
+      showToast(`Switched to ${role.replace(/_/g, ' ')}!`, 'success');
+      if (role === UserRole.TECH_ADMIN) {
+        navigate('/tech-admin/dashboard');
+      } else if (role === UserRole.VICE_CHANCELLOR || role === UserRole.SUPER_ADMIN) {
+        navigate('/vc/dashboard');
+      } else if (role === UserRole.DSW_ADMIN) {
         navigate('/dsw/dashboard');
+      } else if (role === UserRole.ADMIN_OFFICE) {
+        navigate('/admin-office/dashboard');
       } else if (role === UserRole.HOS || role === UserRole.SCHOOL_COORDINATOR) {
         navigate('/hos/dashboard');
       } else if (role === UserRole.HOD) {
@@ -134,11 +145,32 @@ export const Navbar: React.FC = () => {
                 1-Click Role Switch (Demonstration)
               </div>
               <button
+                onClick={() => handleRoleSelect(UserRole.VICE_CHANCELLOR)}
+                className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800"
+              >
+                <span>🏛️ Vice Chancellor (Final)</span>
+                {user?.roles?.includes(UserRole.VICE_CHANCELLOR) && <span className="text-blue-600 text-[10px]">Active</span>}
+              </button>
+              <button
                 onClick={() => handleRoleSelect(UserRole.DSW_ADMIN)}
                 className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800"
               >
                 <span>👑 DSW Administrator</span>
                 {user?.roles?.includes(UserRole.DSW_ADMIN) && <span className="text-blue-600 text-[10px]">Active</span>}
+              </button>
+              <button
+                onClick={() => handleRoleSelect(UserRole.ADMIN_OFFICE)}
+                className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800"
+              >
+                <span>🏢 Administrative Office</span>
+                {user?.roles?.includes(UserRole.ADMIN_OFFICE) && <span className="text-blue-600 text-[10px]">Active</span>}
+              </button>
+              <button
+                onClick={() => handleRoleSelect(UserRole.TECH_ADMIN)}
+                className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800"
+              >
+                <span>⚙️ Tech System Admin</span>
+                {user?.roles?.includes(UserRole.TECH_ADMIN) && <span className="text-blue-600 text-[10px]">Active</span>}
               </button>
               <button
                 onClick={() => handleRoleSelect(UserRole.HOS)}

@@ -20,6 +20,9 @@ export const isHosRole = (roles: UserRole[] = []): boolean =>
 export const isHodRole = (roles: UserRole[] = []): boolean =>
   roles.includes(UserRole.HOD);
 
+export const isCulturalCoordRole = (roles: UserRole[] = []): boolean =>
+  roles.includes(UserRole.CULTURAL_COORDINATOR);
+
 export const isFacultyOrCoordRole = (roles: UserRole[] = []): boolean =>
   roles.includes(UserRole.FACULTY) ||
   roles.includes(UserRole.CULTURAL_COORDINATOR) ||
@@ -27,12 +30,13 @@ export const isFacultyOrCoordRole = (roles: UserRole[] = []): boolean =>
 
 export const getUserHierarchyOrigin = (
   roles: UserRole[] = []
-): 'VC' | 'DSW' | 'ADMIN_OFFICE' | 'HOS' | 'HOD' | 'FACULTY' | null => {
+): 'VC' | 'DSW' | 'ADMIN_OFFICE' | 'HOS' | 'HOD' | 'CULTURAL' | 'FACULTY' | null => {
   if (isVcRole(roles)) return 'VC';
   if (isDswRole(roles)) return 'DSW';
   if (isAdminOfficeRole(roles)) return 'ADMIN_OFFICE';
   if (isHosRole(roles)) return 'HOS';
   if (isHodRole(roles)) return 'HOD';
+  if (isCulturalCoordRole(roles)) return 'CULTURAL';
   if (isFacultyOrCoordRole(roles)) return 'FACULTY';
   return null;
 };

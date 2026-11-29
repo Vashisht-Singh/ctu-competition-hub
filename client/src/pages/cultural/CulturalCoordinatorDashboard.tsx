@@ -6,6 +6,7 @@ import { Competition, School } from '../../types';
 import { StatCard } from '../../components/StatCard';
 import { Badge } from '../../components/Badge';
 import { DataTable, Column } from '../../components/DataTable';
+import { LevelApprovalDashboard } from '../../components/LevelApprovalDashboard';
 import {
   Sparkles,
   Trophy,
@@ -86,7 +87,9 @@ export const CulturalCoordinatorDashboard: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
+      <LevelApprovalDashboard level="CULTURAL" />
+      <div className="border-t border-slate-200 pt-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
@@ -149,6 +152,7 @@ export const CulturalCoordinatorDashboard: React.FC = () => {
           data={data?.competitions || []}
           searchPlaceholder="Search cultural competitions..."
         />
+      </div>
       </div>
     </div>
   );

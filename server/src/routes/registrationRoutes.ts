@@ -133,8 +133,21 @@ router.post(
         return;
       }
 
-      // 4. Eligibility validation (School, Programme, Semester)
-      if (competition.eligibleSchools && competition.eligibleSchools.length > 0) {
+      // 3b. Scope guard for External All-India Participants
+      const isExternalUser = Boolean(req.user?.isExternal);
+      const isExternalAllowedScope = ['EXTERNAL_INTER_UNIVERSITY', 'OPEN'].includes(competition.scope);
+
+      if (isExternalUser && !isExternalAllowedScope) {
+        res.status(403).json({
+          success: false,
+          message:
+            'This competition is restricted to internal CT University students. External participants may only register for All-India Inter-University or Open competitions.',
+        });
+        return;
+      }
+
+      // 4. Eligibility validation (School, Programme, Semester — skipped for external participants on external/open events)
+      if (!isExternalUser && competition.eligibleSchools && competition.eligibleSchools.length > 0) {
         const userSchool = req.user?.school?.toString();
         const isEligibleSchool = userSchool && competition.eligibleSchools.some((s) => s.toString() === userSchool);
         if (!isEligibleSchool) {
@@ -280,6 +293,9 @@ router.post(
           status: RegistrationStatus.CONFIRMED,
           qrCodeData,
           customFieldResponses,
+          isExternal: Boolean(req.user?.isExternal),
+          externalUniversity: req.user?.externalUniversity,
+          externalCity: req.user?.externalCity,
         });
 
         await registration.save();

@@ -75,11 +75,142 @@ export async function syncCompetitionWindowIfNeeded(comp: ICompetition): Promise
   return comp;
 }
 
+const STAGE_LABELS: Record<string, string> = {
+  [ApprovalLevel.CULTURAL]: 'Cultural Coordinator',
+  [ApprovalLevel.HOD]: 'Head of Department (HOD)',
+  [ApprovalLevel.HOS]: 'Head of School (HOS)',
+  [ApprovalLevel.ADMIN_OFFICE]: 'Administrative Office',
+  [ApprovalLevel.DSW]: 'Director, Student Welfare (DSW)',
+  [ApprovalLevel.VC]: 'Vice Chancellor',
+};
+
+const FULL_AUTHORITY_ORDER: ApprovalLevel[] = [
+  ApprovalLevel.CULTURAL,
+  ApprovalLevel.HOD,
+  ApprovalLevel.HOS,
+  ApprovalLevel.ADMIN_OFFICE,
+  ApprovalLevel.DSW,
+  ApprovalLevel.VC,
+];
+
+/**
+ * Dynamically calculates the remaining approval chain based on the creator's designation/role,
+ * and snapshots the assigned approvers from the organizational hierarchy.
+ */
+export async function generateDynamicApprovalChain(params: {
+  roles: UserRole[];
+  schoolId?: mongoose.Types.ObjectId | string;
+  departmentId?: mongoose.Types.ObjectId | string;
+}): Promise<{
+  origin: 'FACULTY' | 'CULTURAL' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
+  chain: Array<{
+    order: number;
+    level: ApprovalLevel;
+    label: string;
+    status: 'PENDING' | 'LOCKED';
+    assignedApproverId?: mongoose.Types.ObjectId;
+    assignedApproverName?: string;
+  }>;
+  firstLevel: ApprovalLevel;
+  firstStatus: CompetitionStatus;
+  firstApproverId?: mongoose.Types.ObjectId;
+}> {
+  const origin = getUserHierarchyOrigin(params.roles) || 'FACULTY';
+
+  const startIndexByOrigin: Record<string, number> = {
+    FACULTY: 0,      // CULTURAL -> HOD -> HOS -> ADMIN_OFFICE -> DSW -> VC
+    CULTURAL: 1,     // HOD -> HOS -> ADMIN_OFFICE -> DSW -> VC
+    HOD: 2,          // HOS -> ADMIN_OFFICE -> DSW -> VC
+    HOS: 3,          // ADMIN_OFFICE -> DSW -> VC
+    ADMIN_OFFICE: 4, // DSW -> VC
+    DSW: 5,          // VC
+    VC: 6,           // No further approval required
+  };
+
+  const remainingLevels = FULL_AUTHORITY_ORDER.slice(startIndexByOrigin[origin] ?? 0);
+
+  if (remainingLevels.length === 0) {
+    return {
+      origin,
+      chain: [],
+      firstLevel: ApprovalLevel.NONE,
+      firstStatus: CompetitionStatus.FINAL_APPROVED,
+    };
+  }
+
+  // Snapshot assigned authorities from org hierarchy
+  const [culturalSchoolUser, culturalFallbackUser, deptDoc, schoolDoc, adminUser, dswUser, vcUser] = await Promise.all([
+    params.schoolId
+      ? User.findOne({ roles: UserRole.CULTURAL_COORDINATOR, school: params.schoolId, isActive: true }).select('_id name').lean()
+      : Promise.resolve(null),
+    User.findOne({ roles: UserRole.CULTURAL_COORDINATOR, isActive: true }).select('_id name').lean(),
+    params.departmentId ? Department.findById(params.departmentId).populate('hod', 'name').lean() : Promise.resolve(null),
+    params.schoolId ? School.findById(params.schoolId).populate('hos', 'name').lean() : Promise.resolve(null),
+    User.findOne({ roles: UserRole.ADMIN_OFFICE, isActive: true }).select('_id name').lean(),
+    User.findOne({ roles: UserRole.DSW_ADMIN, isActive: true }).select('_id name').lean(),
+    User.findOne({ roles: { $in: [UserRole.VICE_CHANCELLOR, UserRole.SUPER_ADMIN] }, isActive: true }).select('_id name').lean(),
+  ]);
+  const culturalUser = culturalSchoolUser || culturalFallbackUser;
+
+  const approverLookup: Record<string, { id?: any; name?: string }> = {
+    [ApprovalLevel.CULTURAL]: {
+      id: culturalUser?._id,
+      name: culturalUser?.name || 'Cultural Coordinator',
+    },
+    [ApprovalLevel.HOD]: {
+      id: (deptDoc as any)?.hod?._id || (deptDoc as any)?.hod,
+      name: (deptDoc as any)?.hod?.name || 'Department HOD',
+    },
+    [ApprovalLevel.HOS]: {
+      id: (schoolDoc as any)?.hos?._id || (schoolDoc as any)?.hos,
+      name: (schoolDoc as any)?.hos?.name || 'School HOS',
+    },
+    [ApprovalLevel.ADMIN_OFFICE]: {
+      id: adminUser?._id,
+      name: adminUser?.name || 'Administrative Office',
+    },
+    [ApprovalLevel.DSW]: {
+      id: dswUser?._id,
+      name: dswUser?.name || 'Director Student Welfare',
+    },
+    [ApprovalLevel.VC]: {
+      id: vcUser?._id,
+      name: vcUser?.name || 'Vice Chancellor',
+    },
+  };
+
+  const statusByLevel: Record<string, CompetitionStatus> = {
+    [ApprovalLevel.CULTURAL]: CompetitionStatus.PENDING_CULTURAL_APPROVAL,
+    [ApprovalLevel.HOD]: CompetitionStatus.PENDING_HOD_APPROVAL,
+    [ApprovalLevel.HOS]: CompetitionStatus.PENDING_HOS_APPROVAL,
+    [ApprovalLevel.ADMIN_OFFICE]: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
+    [ApprovalLevel.DSW]: CompetitionStatus.PENDING_DSW_APPROVAL,
+    [ApprovalLevel.VC]: CompetitionStatus.PENDING_VC_APPROVAL,
+  };
+
+  const chain = remainingLevels.map((lvl, idx) => ({
+    order: idx + 1,
+    level: lvl,
+    label: STAGE_LABELS[lvl] || lvl,
+    status: (idx === 0 ? 'PENDING' : 'LOCKED') as 'PENDING' | 'LOCKED',
+    assignedApproverId: approverLookup[lvl]?.id,
+    assignedApproverName: approverLookup[lvl]?.name,
+  }));
+
+  return {
+    origin,
+    chain,
+    firstLevel: chain[0].level,
+    firstStatus: statusByLevel[chain[0].level],
+    firstApproverId: chain[0].assignedApproverId,
+  };
+}
+
 /**
  * Determines the starting approval level and status when a creator submits a proposal.
  */
 export function getInitialSubmissionRoute(roles: UserRole[]): {
-  origin: 'FACULTY' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
+  origin: 'FACULTY' | 'CULTURAL' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
   status: CompetitionStatus;
   level: ApprovalLevel;
 } {
@@ -106,17 +237,31 @@ export function getInitialSubmissionRoute(roles: UserRole[]): {
       level: ApprovalLevel.DSW,
     };
   }
-  if (origin === 'HOS' || origin === 'HOD') {
+  if (origin === 'HOS') {
     return {
-      origin: origin === 'HOS' ? 'HOS' : 'HOD',
+      origin: 'HOS',
       status: CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL,
       level: ApprovalLevel.ADMIN_OFFICE,
     };
   }
+  if (origin === 'HOD') {
+    return {
+      origin: 'HOD',
+      status: CompetitionStatus.PENDING_HOS_APPROVAL,
+      level: ApprovalLevel.HOS,
+    };
+  }
+  if (origin === 'CULTURAL') {
+    return {
+      origin: 'CULTURAL',
+      status: CompetitionStatus.PENDING_HOD_APPROVAL,
+      level: ApprovalLevel.HOD,
+    };
+  }
   return {
     origin: 'FACULTY',
-    status: CompetitionStatus.PENDING_HOD_APPROVAL,
-    level: ApprovalLevel.HOD,
+    status: CompetitionStatus.PENDING_CULTURAL_APPROVAL,
+    level: ApprovalLevel.CULTURAL,
   };
 }
 
@@ -191,14 +336,18 @@ export async function recordApprovalTransition(params: {
     proposal.status = newStatus;
     if (decision === 'SUBMITTED' && !proposal.submittedAt) proposal.submittedAt = now;
     if (decision === 'APPROVED') {
-      if (approvalLevel === ApprovalLevel.HOD) {
+      if (approvalLevel === ApprovalLevel.CULTURAL) {
+        proposal.culturalApprovedAt = now;
+        proposal.culturalApprovalStatus = 'APPROVED';
+      } else if (approvalLevel === ApprovalLevel.HOD) {
         proposal.hodApprovedAt = now;
         proposal.hodApprovalStatus = 'APPROVED';
+      } else if (approvalLevel === ApprovalLevel.HOS) {
+        proposal.hosApprovedAt = now;
+        proposal.hosApprovalStatus = 'APPROVED';
       } else if (approvalLevel === ApprovalLevel.ADMIN_OFFICE) {
         proposal.adminOfficeApprovedAt = now;
         proposal.administrativeApprovalStatus = 'APPROVED';
-      } else if (approvalLevel === ApprovalLevel.HOS) {
-        proposal.hosApprovedAt = now;
       } else if (approvalLevel === ApprovalLevel.DSW) {
         proposal.dswApprovedAt = now;
         proposal.dswApprovalStatus = 'APPROVED';
@@ -208,13 +357,17 @@ export async function recordApprovalTransition(params: {
         proposal.finalStatus = 'FINAL_APPROVED';
       }
     } else if (decision === 'REJECTED') {
+      if (approvalLevel === ApprovalLevel.CULTURAL) proposal.culturalApprovalStatus = 'REJECTED';
       if (approvalLevel === ApprovalLevel.HOD) proposal.hodApprovalStatus = 'REJECTED';
+      if (approvalLevel === ApprovalLevel.HOS) proposal.hosApprovalStatus = 'REJECTED';
       if (approvalLevel === ApprovalLevel.ADMIN_OFFICE) proposal.administrativeApprovalStatus = 'REJECTED';
       if (approvalLevel === ApprovalLevel.DSW) proposal.dswApprovalStatus = 'REJECTED';
       if (approvalLevel === ApprovalLevel.VC) proposal.vcApprovalStatus = 'REJECTED';
       proposal.finalStatus = 'REJECTED';
     } else if (decision === 'CHANGES_REQUESTED') {
+      if (approvalLevel === ApprovalLevel.CULTURAL) proposal.culturalApprovalStatus = 'RETURNED';
       if (approvalLevel === ApprovalLevel.HOD) proposal.hodApprovalStatus = 'RETURNED';
+      if (approvalLevel === ApprovalLevel.HOS) proposal.hosApprovalStatus = 'RETURNED';
       if (approvalLevel === ApprovalLevel.ADMIN_OFFICE) proposal.administrativeApprovalStatus = 'RETURNED';
       if (approvalLevel === ApprovalLevel.DSW) proposal.dswApprovalStatus = 'RETURNED';
       if (approvalLevel === ApprovalLevel.VC) proposal.vcApprovalStatus = 'RETURNED';
@@ -412,7 +565,13 @@ export async function ensureOrgHierarchySynced(): Promise<void> {
       }
     }
 
-    // 5. Ensure Administrative Office, Vice Chancellor, and Technical System Administrator demo accounts exist
+    // 5. Backfill onboarding flags on legacy seeded users (does not affect CSV-imported users)
+    await User.updateMany(
+      { emailVerified: { $exists: false } },
+      { $set: { emailVerified: true, accountActivated: true, mustChangePassword: false } }
+    );
+
+    // 6. Ensure Administrative Office, Vice Chancellor, and Technical System Administrator demo accounts exist
     const ensureSpecialUser = async (
       email: string,
       name: string,

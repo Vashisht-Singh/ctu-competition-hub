@@ -73,6 +73,30 @@ export const api = {
     request('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
   registerStudent: (userData: any) =>
     request('/auth/register', { method: 'POST', body: JSON.stringify(userData) }),
+  registerInternalStudent: (data: {
+    name: string;
+    email: string;
+    password: string;
+    schoolId: string;
+    department?: string;
+    programme?: string;
+    semester?: number;
+    registrationNumber: string;
+    phone?: string;
+  }) =>
+    request('/auth/internal-student/register', { method: 'POST', body: JSON.stringify(data) }),
+  registerExternalParticipant: (data: {
+    name: string;
+    email: string;
+    password: string;
+    universityName: string;
+    city?: string;
+    state?: string;
+    programme?: string;
+    registrationNumber?: string;
+    phone?: string;
+  }) =>
+    request('/auth/external-participant/register', { method: 'POST', body: JSON.stringify(data) }),
   verifyActivationCredentials: (data: { employeeId: string; temporaryPassword: string }) =>
     request('/auth/activate/verify-credentials', { method: 'POST', body: JSON.stringify(data) }),
   verifyActivationOtp: (otp: string) =>
@@ -104,6 +128,8 @@ export const api = {
     request(`/competitions/${id}`, { method: 'PUT', body: JSON.stringify(compData) }),
   submitCompetition: (id: string, remarks?: string) =>
     request(`/competitions/${id}/submit`, { method: 'POST', body: JSON.stringify({ remarks }) }),
+  culturalReviewCompetition: (id: string, reviewData: { action: string; remarks: string }) =>
+    request(`/competitions/${id}/cultural-review`, { method: 'POST', body: JSON.stringify(reviewData) }),
   hodReviewCompetition: (id: string, reviewData: { action: string; remarks: string }) =>
     request(`/competitions/${id}/hod-review`, { method: 'POST', body: JSON.stringify(reviewData) }),
   adminOfficeReviewCompetition: (id: string, reviewData: { action: string; remarks: string }) =>

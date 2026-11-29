@@ -433,6 +433,9 @@ export const FacultyDashboard: React.FC = () => {
             currentStatus={timelineComp.status}
             currentLevel={timelineComp.currentApprovalLevel}
             creatorRole={timelineComp.creatorRoleAtSubmission}
+            creatorName={timelineComp.organizer?.name}
+            creatorDesignation={timelineComp.creatorDesignation || timelineComp.organizer?.designation}
+            approvalChain={timelineComp.approvalChain || []}
             entries={timelineComp.approvalAuditTrail || []}
           />
         </Modal>

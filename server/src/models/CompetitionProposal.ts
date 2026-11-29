@@ -13,13 +13,16 @@ export interface ICompetitionProposal extends Document {
   returnedFromLevel?: ApprovalLevel | null;
   status: CompetitionStatus;
   submittedAt?: Date;
+  culturalApprovedAt?: Date;
   hodApprovedAt?: Date;
   adminOfficeApprovedAt?: Date;
   hosApprovedAt?: Date;
   dswApprovedAt?: Date;
   vcApprovedAt?: Date;
   publishedAt?: Date;
+  culturalApprovalStatus: 'PENDING' | 'APPROVED' | 'RETURNED' | 'REJECTED' | 'SKIPPED';
   hodApprovalStatus: 'PENDING' | 'APPROVED' | 'RETURNED' | 'REJECTED' | 'SKIPPED';
+  hosApprovalStatus: 'PENDING' | 'APPROVED' | 'RETURNED' | 'REJECTED' | 'SKIPPED';
   administrativeApprovalStatus: 'PENDING' | 'APPROVED' | 'RETURNED' | 'REJECTED' | 'SKIPPED';
   dswApprovalStatus: 'PENDING' | 'APPROVED' | 'RETURNED' | 'REJECTED' | 'SKIPPED';
   vcApprovalStatus: 'PENDING' | 'APPROVED' | 'RETURNED' | 'REJECTED' | 'SKIPPED';
@@ -57,13 +60,24 @@ const CompetitionProposalSchema = new Schema<ICompetitionProposal>(
       index: true,
     },
     submittedAt: { type: Date },
+    culturalApprovedAt: { type: Date },
     hodApprovedAt: { type: Date },
     adminOfficeApprovedAt: { type: Date },
     hosApprovedAt: { type: Date },
     dswApprovedAt: { type: Date },
     vcApprovedAt: { type: Date },
     publishedAt: { type: Date },
+    culturalApprovalStatus: {
+      type: String,
+      enum: ['PENDING', 'APPROVED', 'RETURNED', 'REJECTED', 'SKIPPED'],
+      default: 'PENDING',
+    },
     hodApprovalStatus: {
+      type: String,
+      enum: ['PENDING', 'APPROVED', 'RETURNED', 'REJECTED', 'SKIPPED'],
+      default: 'PENDING',
+    },
+    hosApprovalStatus: {
       type: String,
       enum: ['PENDING', 'APPROVED', 'RETURNED', 'REJECTED', 'SKIPPED'],
       default: 'PENDING',

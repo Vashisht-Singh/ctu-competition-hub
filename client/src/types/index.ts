@@ -17,9 +17,10 @@ export enum UserRole {
 
 export enum ApprovalLevel {
   NONE = 'NONE',
+  CULTURAL = 'CULTURAL',
   HOD = 'HOD',
-  ADMIN_OFFICE = 'ADMIN_OFFICE',
   HOS = 'HOS',
+  ADMIN_OFFICE = 'ADMIN_OFFICE',
   DSW = 'DSW',
   VC = 'VC',
 }
@@ -47,14 +48,19 @@ export enum CompetitionCategory {
 
 export enum CompetitionStatus {
   DRAFT = 'DRAFT',
+  PENDING_CULTURAL_APPROVAL = 'PENDING_CULTURAL_APPROVAL',
+  RETURNED_BY_CULTURAL = 'RETURNED_BY_CULTURAL',
+  REJECTED_BY_CULTURAL = 'REJECTED_BY_CULTURAL',
   SUBMITTED_TO_HOD = 'SUBMITTED_TO_HOD',
   PENDING_HOD_APPROVAL = 'PENDING_HOD_APPROVAL',
   RETURNED_BY_HOD = 'RETURNED_BY_HOD',
   REJECTED_BY_HOD = 'REJECTED_BY_HOD',
+  PENDING_HOS_APPROVAL = 'PENDING_HOS_APPROVAL',
+  RETURNED_BY_HOS = 'RETURNED_BY_HOS',
+  REJECTED_BY_HOS = 'REJECTED_BY_HOS',
   PENDING_ADMIN_OFFICE_APPROVAL = 'PENDING_ADMIN_OFFICE_APPROVAL',
   RETURNED_BY_ADMIN_OFFICE = 'RETURNED_BY_ADMIN_OFFICE',
   REJECTED_BY_ADMIN_OFFICE = 'REJECTED_BY_ADMIN_OFFICE',
-  PENDING_HOS_APPROVAL = 'PENDING_HOS_APPROVAL',
   PENDING_DSW_APPROVAL = 'PENDING_DSW_APPROVAL',
   RETURNED_BY_DSW = 'RETURNED_BY_DSW',
   REJECTED_BY_DSW = 'REJECTED_BY_DSW',
@@ -166,7 +172,25 @@ export interface User {
   emailVerified?: boolean;
   mustChangePassword?: boolean;
   accountActivated?: boolean;
+  isExternal?: boolean;
+  externalUniversity?: string;
+  externalCity?: string;
+  externalState?: string;
   isActive: boolean;
+}
+
+export interface ApprovalStageSnapshot {
+  order: number;
+  level: ApprovalLevel;
+  label: string;
+  status: 'PENDING' | 'LOCKED' | 'APPROVED' | 'REJECTED' | 'REVISION_REQUESTED';
+  assignedApproverId?: string;
+  assignedApproverName?: string;
+  decisionBy?: string;
+  decisionByName?: string;
+  decisionByDesignation?: string;
+  decisionAt?: string;
+  comments?: string;
 }
 
 export interface School {
@@ -274,12 +298,20 @@ export interface Competition {
   sponsorshipInfo?: string;
   proposalId?: string;
   proposalCode?: string;
-  creatorRoleAtSubmission?: 'FACULTY' | 'HOD' | 'HOS' | 'DSW';
+  creatorRoleAtSubmission?: 'FACULTY' | 'CULTURAL' | 'HOD' | 'HOS' | 'ADMIN_OFFICE' | 'DSW' | 'VC';
+  creatorDesignation?: string;
+  approvalChain?: ApprovalStageSnapshot[];
+  currentStageIndex?: number;
+  currentAssignedApprover?: any;
+  revisionRound?: number;
+  finalDecision?: 'PENDING' | 'FINAL_APPROVED' | 'REJECTED';
   currentApprovalLevel?: ApprovalLevel;
   returnedFromLevel?: ApprovalLevel | null;
   hodApproval?: { approvedBy?: any; approvedAt?: string; remarks?: string };
   hosApproval?: { approvedBy?: any; approvedAt?: string; remarks?: string };
+  adminOfficeApproval?: { approvedBy?: any; approvedAt?: string; remarks?: string };
   dswApproval?: { approvedBy?: any; approvedAt?: string; remarks?: string };
+  vcApproval?: { approvedBy?: any; approvedAt?: string; remarks?: string };
   status: CompetitionStatus;
   isPublished: boolean;
   publishedAt?: string;

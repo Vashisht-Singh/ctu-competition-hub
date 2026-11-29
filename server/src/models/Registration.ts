@@ -28,6 +28,9 @@ export interface IRegistration extends Document {
   checkedInBy?: mongoose.Types.ObjectId;
   customFieldResponses?: Record<string, any>;
   remarks?: string;
+  isExternal: boolean;
+  externalUniversity?: string;
+  externalCity?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -114,6 +117,19 @@ const RegistrationSchema = new Schema<IRegistration>(
     },
     remarks: {
       type: String,
+    },
+    isExternal: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    externalUniversity: {
+      type: String,
+      trim: true,
+    },
+    externalCity: {
+      type: String,
+      trim: true,
     },
   },
   { timestamps: true }

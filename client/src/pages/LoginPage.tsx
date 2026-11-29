@@ -217,14 +217,17 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div className="text-center text-xs text-slate-500 pt-2 flex items-center justify-between gap-2 flex-wrap">
-            <Link to="/register" className="font-semibold text-blue-600 hover:underline">
-              Activate Employee Account
+            <Link to="/register" state={{ mode: 'employee' }} className="font-semibold text-blue-600 hover:underline">
+              CTU Employee
             </Link>
-            <Link to="/forgot-password" className="font-semibold text-indigo-600 hover:underline">
+            <Link to="/register" state={{ mode: 'student' }} className="font-semibold text-indigo-600 hover:underline">
+              CTU Student
+            </Link>
+            <Link to="/register" state={{ mode: 'external' }} className="font-semibold text-emerald-600 hover:underline">
+              All-India External
+            </Link>
+            <Link to="/forgot-password" className="font-semibold text-slate-600 hover:underline">
               Forgot Password?
-            </Link>
-            <Link to="/discover" className="font-semibold text-slate-600 hover:underline">
-              Browse Events
             </Link>
           </div>
         </div>

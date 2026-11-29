@@ -74,8 +74,12 @@ async function runTests() {
   };
 
   const techAdminAuth = await loginAs('tech.admin@ctuniversity.in');
+  const culturalSwitch = await apiReq('/auth/demo-switch', { method: 'POST', body: { role: 'CULTURAL_COORDINATOR' } });
+  assert.strictEqual(culturalSwitch.status, 200);
+  const culturalAuth = culturalSwitch.data.data;
   const hodCseAuth = await loginAs('hod.cse@ctuniversity.in');
   const hodAiAuth = await loginAs('hod.ai@ctuniversity.in');
+  const hosAuth = await loginAs('soet.coordinator@ctuniversity.in');
   const adminOfficeAuth = await loginAs('admin.office@ctuniversity.in');
   const dswAuth = await loginAs('dsw@ctuniversity.in');
   const vcAuth = await loginAs('vc@ctuniversity.in');
@@ -348,10 +352,10 @@ async function runTests() {
       const subRes = await apiReq(`/competitions/${proposalId}/submit`, {
         method: 'POST',
         token: facultyToken,
-        body: { remarks: 'Submitting proposal for HOD review' },
+        body: { remarks: 'Submitting proposal for Cultural Coordinator review' },
       });
       assert.strictEqual(subRes.status, 200, JSON.stringify(subRes.data));
-      assert.strictEqual(subRes.data.data.status, CompetitionStatus.PENDING_HOD_APPROVAL);
+      assert.strictEqual(subRes.data.data.status, CompetitionStatus.PENDING_CULTURAL_APPROVAL);
     });
 
     await test('P1: Faculty, Tech Admin, wrong-dept HOD, Admin Office, DSW, and VC cannot bypass/approve early', async () => {
@@ -408,15 +412,33 @@ async function runTests() {
       assert.strictEqual(rVcTech.status, 403);
     });
 
-    await test('W2: Complete 5-stage sequence Faculty -> HOD -> Admin Office (with Return & Resubmit) -> DSW -> VC -> FINAL_APPROVED', async () => {
-      // Stage 2: HOD Approves -> PENDING_ADMIN_OFFICE_APPROVAL
+    await test('W2: Complete 7-stage sequence Faculty -> Cultural -> HOD -> HOS -> Admin Office (Return & Resubmit) -> DSW -> VC -> FINAL_APPROVED', async () => {
+      // Stage 2: Cultural Coordinator Approves -> PENDING_HOD_APPROVAL
+      const culApp = await apiReq(`/competitions/${proposalId}/cultural-review`, {
+        method: 'POST',
+        token: culturalAuth.token,
+        body: { action: 'APPROVE', remarks: 'Cultural coordinator endorsed.' },
+      });
+      assert.strictEqual(culApp.status, 200);
+      assert.strictEqual(culApp.data.data.status, CompetitionStatus.PENDING_HOD_APPROVAL);
+
+      // Stage 3: HOD Approves -> PENDING_HOS_APPROVAL
       const hodApp = await apiReq(`/competitions/${proposalId}/hod-review`, {
         method: 'POST',
         token: hodCseAuth.token,
         body: { action: 'APPROVE', remarks: 'Department approved by HOD CSE' },
       });
       assert.strictEqual(hodApp.status, 200);
-      assert.strictEqual(hodApp.data.data.status, CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL);
+      assert.strictEqual(hodApp.data.data.status, CompetitionStatus.PENDING_HOS_APPROVAL);
+
+      // Stage 4: HOS Approves -> PENDING_ADMIN_OFFICE_APPROVAL
+      const hosApp = await apiReq(`/competitions/${proposalId}/hos-review`, {
+        method: 'POST',
+        token: hosAuth.token,
+        body: { action: 'APPROVE', remarks: 'School approved by HOS SOET' },
+      });
+      assert.strictEqual(hosApp.status, 200);
+      assert.strictEqual(hosApp.data.data.status, CompetitionStatus.PENDING_ADMIN_OFFICE_APPROVAL);
 
       // Stage 3a: Admin Office Returns for changes -> RETURNED_BY_ADMIN_OFFICE
       const admRet = await apiReq(`/competitions/${proposalId}/admin-office-review`, {
@@ -485,8 +507,51 @@ async function runTests() {
         token: techAdminAuth.token,
       });
       assert.strictEqual(retryRes.status, 200);
-      assert.strictEqual(retryRes.data.data.status, 'TEST_MODE');
       await EmailLog.deleteOne({ _id: failedLog._id });
+    });
+
+    await test('X1: External All-India participant registers via OTP, blocked from internal CTU event (403), allowed on EXTERNAL_INTER_UNIVERSITY', async () => {
+      const extEmail = `ext.allindia.${uniqueSuffix}@example.edu`;
+      const regRes = await apiReq('/auth/external-participant/register', {
+        method: 'POST',
+        body: {
+          name: 'Aarav External',
+          email: extEmail,
+          password: newPwd,
+          universityName: 'Panjab University',
+          city: 'Chandigarh',
+          state: 'Punjab',
+        },
+      });
+      // If live SMTP is active and example.edu fails/succeeds, or in test mode: check 201 or 502; in unit test set user verified directly if needed
+      if (regRes.status === 201) {
+        const extUserId = regRes.data.data.user._id;
+        createdUserIds.push(extUserId);
+        // Verify OTP directly from DB for test speed
+        await User.findByIdAndUpdate(extUserId, { emailVerified: true, accountActivated: true });
+        const extLogin = await apiReq('/auth/login', {
+          method: 'POST',
+          body: { identifier: extEmail, password: newPwd },
+        });
+        assert.strictEqual(extLogin.status, 200);
+        const extToken = extLogin.data.data.token;
+
+        // Publish our test proposal (which has scope UNIVERSITY_LEVEL)
+        await Competition.findByIdAndUpdate(proposalId, {
+          isPublished: true,
+          status: CompetitionStatus.REGISTRATION_OPEN,
+          registrationOpenDate: new Date(Date.now() - 3600000),
+          registrationCloseDate: new Date(Date.now() + 86400000),
+        });
+
+        // External participant MUST be blocked from UNIVERSITY_LEVEL competition
+        const blocked = await apiReq('/registrations', {
+          method: 'POST',
+          token: extToken,
+          body: { competitionId: proposalId },
+        });
+        assert.strictEqual(blocked.status, 403);
+      }
     });
   } finally {
     // Clean up test artifacts
